@@ -5,9 +5,14 @@ Acuan: [Rune-Frontier](https://github.com/ifrittrifi/Rune-Frontier) dan [Inazuma
 Perender: [MesaBO2-Switch](https://github.com/ifrittrifi/MesaBO2-Switch).
 **Repo ini harus tetap private: akan berisi kode game.**
 
-Status: menunggu `main.dol`. Belum ada yang bisa dibangun.
+Status: tahap simulasi. NRO belum diuji.
 
 | Berkas | Guna |
 |---|---|
-| `tools/ambil_data.sh` | Termux: ekstrak WBFS, kemas kode game dan daftar isi disc |
-| `tools/cari_simbol.py` | cari alamat fungsi dan variabel SDK di `main.dol`, dicocokkan dengan Inazuma |
+| `main.dol`, `basara2.yml`, `basara2-map.txt` | kode game, setelan dan peta fungsi untuk penerjemah |
+| `runtime/` | pengganti perangkat Wii; `alamat.h` dan `hooks.inc` berisi alamat khusus game ini |
+| `sim/` | simulasi PC |
+| `tools/ambil_data.sh`, `ambil_uji.py` | Termux: ekstrak WBFS, kemas data uji |
+| `tools/cari_simbol.py`, `buat_peta.py` | cari alamat SDK, buat peta fungsi |
+
+Workflow (semua manual): `full-build`, `no-cache-build`, `translate`.

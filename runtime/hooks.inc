@@ -1,0 +1,62 @@
+// Fungsi SDK yang diganti atau dicatat (lewat -Wl,--wrap). Kodenya sama persis dengan Rune-Frontier (alamat.h).
+#define ASLI(addr) extern "C" void __real_func_##addr(CpuContext *);
+TRACE(8035AA5C, "OSExceptionInit")
+TRACE(8035FFAC, "__OSInterruptInit")
+TRACE(80362688, "__OSThreadInit")
+// perpindahan thread (threads.inc)
+ASLI(80362E88)
+SKIP(80362E88, "OSCreateThread", (thread_forget(c->gpr[3]), __real_func_80362E88(c)))
+extern "C" void __wrap_func_8035C620(CpuContext *c) { thread_save_context(c); }
+extern "C" void __wrap_func_8035C6A0(CpuContext *c) { thread_load_context(c); }
+// disc
+ASLI(80366790)
+SKIP(80366790, "DVDOpen", (host_log("[dvd] open \"%s\"", guest_str(c->gpr[3]).c_str()), __real_func_80366790(c)))
+SKIP(80366C20, "DVDReadAsyncPrio", dvd_read_async(c))
+SKIP(80366D08, "DVDReadPrio", c->gpr[3] = dvd_read(c->gpr[3], c->gpr[4], c->gpr[5], c->gpr[6]))
+// CRI berputar menunggu status ini saat membatalkan bacaan (803FF344)
+ASLI(8036AA34)
+extern "C" void __wrap_func_8036AA34(CpuContext *c) { while (dvd_deliver(c)) {} __real_func_8036AA34(c); }   // DVDGetCommandBlockStatus
+SKIP(8036AAFC, "DVDGetDriveStatus", c->gpr[3] = 0)
+SKIP(8036AF4C, "DVDCancel", ([](CpuContext *x) { while (dvd_deliver(x)) {} x->gpr[3] = 0; }(c)))
+// grafis
+TRACE(8037ED8C, "GXInit")
+ASLI(803828C4)
+SKIP(803828C4, "GXCopyDisp", (__real_func_803828C4(c), gx_flush()))
+SKIP(803817EC, "GXDrawDone", gx_draw_done())
+// suara: chip DSP tidak ada, pencampurannya di ax.inc
+SKIP(8035BBA8, "__OSInitAudioSystem", (void)0)
+SKIP(80372278, "__AI_SRC_INIT", (void)0)
+SKIP(803740CC, "__AXOutInitDSP", (void)0)
+extern "C" void __wrap_func_80371F30(CpuContext *c) { g_aiAlamat = c->gpr[3] & 0x3FFFFFFF; g_aiPanjang = c->gpr[4]; }   // AIInitDMA
+// IOS
+SKIP(803A18D4, "IOS_Open", c->gpr[3] = ios_open_path(c->gpr[3]))
+SKIP(803A17BC, "IOS_OpenAsync", ios_open_async(c))
+SKIP(803A1AB4, "IOS_Close", ios_close(c, false))
+SKIP(803A19F4, "IOS_CloseAsync", ios_close(c, true))
+SKIP(803A2184, "IOS_Ioctl", ios_ioctl(c))
+SKIP(803A204C, "IOS_IoctlAsync", ios_ioctl_async(c))
+SKIP(803A24D4, "IOS_Ioctlv", ios_ioctlv(c))
+SKIP(803A23F0, "IOS_IoctlvAsync", ios_ioctlv_async(c))
+SKIP(803A1B5C, "IOS_ReadAsync", ios_rw(c, true, false))
+SKIP(803A1C5C, "IOS_Read", ios_rw(c, false, false))
+SKIP(803A1D64, "IOS_WriteAsync", ios_rw(c, true, true))
+SKIP(803A1E64, "IOS_Write", ios_rw(c, false, true))
+SKIP(803A1F6C, "IOS_SeekAsync", ios_seek_async(c))
+// Wii Remote: Bluetooth tidak ada, Classic Controller selalu terpasang di kanal 1 (pad.inc)
+SKIP(803AADF0, "WUD_tunggu_bluetooth", c->gpr[3] = 0)
+SKIP(803D94FC, "WPADProbe", wpad_probe(c))
+SKIP(803E9EF0, "KPADRead", kpad_read(c))
+SKIP(803D9A2C, "WPADControlMotor", (void)0)
+// pesan game: OSReport dicatat sekali tiap jenis (di Wii eceran tidak tampil di mana pun)
+static void pesan_game(const char *jenis, uint32_t fmt, uint32_t lr) {
+    static uint32_t sudah[60], n;
+    for (uint32_t i = 0; i < n; i++)
+        if (sudah[i] == fmt) return;
+    if (n >= 60) return;
+    sudah[n++] = fmt;
+    std::string teks = guest_str(fmt);
+    for (char &ch : teks)
+        if (ch == '\n' || ch == '\r') ch = ' ';
+    host_log("[game] %s lr=0x%08X: %s", jenis, lr, teks.c_str());
+}
+SKIP(8035CBEC, "OSReport", pesan_game("OSReport", c->gpr[3], c->lr))
