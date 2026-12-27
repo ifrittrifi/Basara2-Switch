@@ -19,9 +19,9 @@ for f in "$K"/gen/*.cpp; do [ -f "$K/baru/$(basename "$f")" ] || rm -f "$f" "$K/
 F="-march=x86-64-v3 -std=gnu++17 -fno-fast-math -ffp-contract=off -fno-strict-aliasing -w -DVK_NO_PROTOTYPES -I$K/wc/runtime/include -I$D/runtime -I$D/sim -I$VK"
 {
   printf 'B=%s\nF=%s\n' "$K" "$F"
-  echo 'all: $(patsubst $(B)/gen/%.cpp,$(B)/obj/%.o,$(wildcard $(B)/gen/*.cpp)) '"$(for f in "$D"/runtime/{guest,memory,gx,config,gpu,shader_gx,fiber}.cpp "$D"/sim/{host,layar,ppc}.cpp; do echo "$K/obj/rt_$(basename "$f" .cpp).o"; done | xargs)"
+  echo 'all: $(patsubst $(B)/gen/%.cpp,$(B)/obj/%.o,$(wildcard $(B)/gen/*.cpp)) '"$(for f in "$D"/runtime/{guest,memory,gx,config,gpu,shader_gx,fiber}.cpp "$D"/sim/{host,layar,ppc,profil_sim}.cpp; do echo "$K/obj/rt_$(basename "$f" .cpp).o"; done | xargs)"
   printf '$(B)/obj/%%.o: $(B)/gen/%%.cpp %s/sim/ppc.h\n\tclang++ $(F) -O1 -c $< -o $@\n' "$D"
-  for f in "$D"/runtime/{guest,memory,gx,config,gpu,shader_gx,fiber}.cpp "$D"/sim/{host,layar,ppc}.cpp; do
+  for f in "$D"/runtime/{guest,memory,gx,config,gpu,shader_gx,fiber}.cpp "$D"/sim/{host,layar,ppc,profil_sim}.cpp; do
     printf '%s/obj/rt_%s.o: %s %s\n\tclang++ $(F) -O2 -g1 -c $< -o $@\n' "$K" "$(basename "$f" .cpp)" "$f" "$(ls "$D"/runtime/*.inc "$D"/runtime/*.h "$D"/sim/*.h | xargs)"
   done
 } > "$K/Makefile"

@@ -101,6 +101,7 @@ void sim_baca(const char *path, uint32_t at, uint32_t len) {
     if (kali[std::string(path) + "*"]++ < 5) host_log("[dvd] baca %s offset=0x%X len=0x%X (daftar isi)", path, at, len);
 }
 
+void profil_mulai(); void profil_tulis();   // profil_sim.cpp
 // ---- skrip tombol ----
 static volatile uint32_t g_tombol;
 static pthread_mutex_t g_potretLock = PTHREAD_MUTEX_INITIALIZER;
@@ -184,7 +185,10 @@ int main(int argc, char **argv) {
     uint64_t lapor = mulai + 10000000;
     uint32_t frame = 0, dilukis = 0, sisa = 0;
     GxFrame fr;
+    const double profilMulai = getenv("SIM_PROFIL") ? atof(getenv("SIM_PROFIL")) : -1;   // detik mulai mengambil sampel
+    bool profil = false;
     while (!g_done && host_us() - mulai < uint64_t(seconds) * 1000000) {
+        if (!profil && profilMulai >= 0 && host_us() - mulai > profilMulai * 1e6) { profil = true; profil_mulai(); }
         if (host_us() >= lapor) {
             host_log("[sim] frame=%u dilukis=%u suara_nyaring=%llu", frame, dilukis, (unsigned long long)g_audioNyaring);
             guest_status();
@@ -214,6 +218,7 @@ int main(int argc, char **argv) {
             pthread_mutex_lock(&g_potretLock); g_potret.clear(); pthread_mutex_unlock(&g_potretLock);
         }
     }
+    if (profil) profil_tulis();
     guest_status();
     host_log("SIMULASI selesai: %u frame, %u dilukis", frame, dilukis);
     fflush(stdout);
