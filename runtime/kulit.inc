@@ -2,6 +2,9 @@
 // (801657C4) dan normal (8016574C) tiap karakter. Kode asli memakai paired single dua angka sekaligus dan menukar
 // urutan byte tiap angka; di sini empat angka sekaligus. Hitungan dan urutannya sama dengan kode asli.
 // Bila alamatnya tidak biasa, fungsi aslinya yang dipakai. Disertakan dari guest.cpp (clang).
+#ifdef __ARM_NEON
+#include <arm_neon.h>
+#endif
 namespace {
 typedef float v4 __attribute__((vector_size(16)));
 typedef uint8_t v16b __attribute__((vector_size(16)));
@@ -14,7 +17,13 @@ inline void tulis4(uint8_t *p, v4 v, size_t n) {
     b = __builtin_shufflevector(b, b, 3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12);
     __builtin_memcpy(p, &b, n);
 }
-inline v4 kali_tambah(v4 a, v4 b, v4 c) { return __builtin_elementwise_fma(a, b, c); }
+#ifdef __ARM_NEON   // intrinsik NEON: __builtin_elementwise_fma baru ada di clang 17
+inline v4 kali_tambah(v4 a, v4 b, v4 c) { return (v4)vfmaq_f32((float32x4_t)c, (float32x4_t)a, (float32x4_t)b); }
+inline v4 batasi(v4 v, v4 lo, v4 hi) { return (v4)vminq_f32(vmaxq_f32((float32x4_t)v, (float32x4_t)lo), (float32x4_t)hi); }
+#else
+inline v4 kali_tambah(v4 a, v4 b, v4 c) { for (int i = 0; i < 4; i++) a[i] = __builtin_fmaf(a[i], b[i], c[i]); return a; }
+inline v4 batasi(v4 v, v4 lo, v4 hi) { for (int i = 0; i < 4; i++) v[i] = v[i] < lo[i] ? lo[i] : v[i] > hi[i] ? hi[i] : v[i]; return v; }
+#endif
 inline v4 rata(float f) { return v4{f, f, f, f}; }
 inline uint8_t *rw(uint32_t a, uint32_t n) { return const_cast<uint8_t *>(guest_ptr(a, n)); }
 struct Tulang { v4 c0, c1, c2, t; };
@@ -70,7 +79,7 @@ bool kulit_normal(CpuContext *c) {
         const v4 v = v4{s16(s), s16(s + 2), s16(s + 4), 0} * masuk;
         const v4 pertama = v4{v[0], v[1], v[0], 0};
         v4 r = kali_tambah(m.c2, rata(v[2]), kali_tambah(m.c1, rata(v[1]), m.c0 * pertama)) * keluar;
-        r = __builtin_elementwise_min(__builtin_elementwise_max(r, lo), hi);
+        r = batasi(r, lo, hi);
         for (int j = 0; j < 3; j++) { const int16_t x = int16_t(r[j]); o[j * 2] = uint8_t(x >> 8); o[j * 2 + 1] = uint8_t(x); }
     }
     return true;
