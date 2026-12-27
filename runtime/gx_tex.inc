@@ -72,34 +72,40 @@ void cmpr_rgba(const uint8_t *src, int w, int h, uint32_t *out) {
                 }
             }
 }
-template <class F> void urai(const uint8_t *src, int w, int h, Blok b, uint32_t *out, F warna) {
-    const int bytes = b.w * b.h * b.bpp / 8;
-    for (int y = 0; y < h; y += b.h)
-        for (int x = 0; x < w; x += b.w, src += bytes)
-            for (int i = 0; i < b.w * b.h; i++) {
-                const int px = x + i % b.w, py = y + i / b.w;
-                if (px < w && py < h) out[size_t(py) * w + px] = warna(src, i);
-            }
+// W, H = ukuran blok, N = byte per blok; tetap saat kompilasi supaya blok utuh diurai tanpa pembagian dan tanpa
+// memeriksa tepi tiap piksel (film mengurai tiga bidang penuh tiap frame).
+template <int W, int H, int N, class F> void urai(const uint8_t *src, int w, int h, uint32_t *out, F warna) {
+    for (int y = 0; y < h; y += H)
+        for (int x = 0; x < w; x += W, src += N) {
+            uint32_t *o = out + size_t(y) * w + x;
+            if (x + W <= w && y + H <= h) {
+                for (int j = 0; j < H; j++, o += w)
+                    for (int i = 0; i < W; i++) o[i] = warna(src, j * W + i);
+            } else
+                for (int j = 0; j < H && y + j < h; j++, o += w)
+                    for (int i = 0; i < W && x + i < w; i++) o[i] = warna(src, j * W + i);
+        }
 }
 void decode(const uint8_t *src, uint32_t fmt, int w, int h, uint32_t tlutreg, uint32_t *out) {
-    const Blok b = blok(fmt);
     const uint32_t tl = (tlutreg & 0x3FF) * 16, tf = (tlutreg >> 10) & 3;
     auto lut = [&](uint32_t i) {
         const uint32_t v = tlut[(tl + i) % (1024 * 16)];
         return tf == 0 ? rgba(v & 255, v & 255, v & 255, v >> 8) : tf == 1 ? c565(v) : c5a3(v);
     };
+    uint32_t pal[256];   // palet dihitung sekali, bukan tiap piksel
+    if (fmt == 8 || fmt == 9) for (uint32_t i = 0; i < (fmt == 8 ? 16u : 256u); i++) pal[i] = lut(i);
     auto n4 = [](const uint8_t *s, int i) -> uint32_t { return (i & 1) ? s[i / 2] & 15 : s[i / 2] >> 4; };
     switch (fmt) {
-    case 0: urai(src, w, h, b, out, [&](const uint8_t *s, int i) { return n4(s, i) * 0x11111111u; }); break;
-    case 1: urai(src, w, h, b, out, [&](const uint8_t *s, int i) { return s[i] * 0x01010101u; }); break;
-    case 2: urai(src, w, h, b, out, [&](const uint8_t *s, int i) { return (s[i] & 15) * 0x111111u | uint32_t(s[i] >> 4) * 0x11000000u; }); break;
-    case 3: urai(src, w, h, b, out, [&](const uint8_t *s, int i) { return s[2 * i + 1] * 0x010101u | uint32_t(s[2 * i]) << 24; }); break;
-    case 4: urai(src, w, h, b, out, [&](const uint8_t *s, int i) { return c565(be16(s + 2 * i)); }); break;
-    case 5: urai(src, w, h, b, out, [&](const uint8_t *s, int i) { return c5a3(be16(s + 2 * i)); }); break;
-    case 6: urai(src, w, h, b, out, [&](const uint8_t *s, int i) { return rgba(s[2 * i + 1], s[32 + 2 * i], s[33 + 2 * i], s[2 * i]); }); break;
-    case 8: urai(src, w, h, b, out, [&](const uint8_t *s, int i) { return lut(n4(s, i)); }); break;
-    case 9: urai(src, w, h, b, out, [&](const uint8_t *s, int i) { return lut(s[i]); }); break;
-    case 10: urai(src, w, h, b, out, [&](const uint8_t *s, int i) { return lut(be16(s + 2 * i) & 0x3FFF); }); break;
+    case 0: urai<8, 8, 32>(src, w, h, out, [&](const uint8_t *s, int i) { return n4(s, i) * 0x11111111u; }); break;
+    case 1: urai<8, 4, 32>(src, w, h, out, [&](const uint8_t *s, int i) { return s[i] * 0x01010101u; }); break;
+    case 2: urai<8, 4, 32>(src, w, h, out, [&](const uint8_t *s, int i) { return (s[i] & 15) * 0x111111u | uint32_t(s[i] >> 4) * 0x11000000u; }); break;
+    case 3: urai<4, 4, 32>(src, w, h, out, [&](const uint8_t *s, int i) { return s[2 * i + 1] * 0x010101u | uint32_t(s[2 * i]) << 24; }); break;
+    case 4: urai<4, 4, 32>(src, w, h, out, [&](const uint8_t *s, int i) { return c565(be16(s + 2 * i)); }); break;
+    case 5: urai<4, 4, 32>(src, w, h, out, [&](const uint8_t *s, int i) { return c5a3(be16(s + 2 * i)); }); break;
+    case 6: urai<4, 4, 64>(src, w, h, out, [&](const uint8_t *s, int i) { return rgba(s[2 * i + 1], s[32 + 2 * i], s[33 + 2 * i], s[2 * i]); }); break;
+    case 8: urai<8, 8, 32>(src, w, h, out, [&](const uint8_t *s, int i) { return pal[n4(s, i)]; }); break;
+    case 9: urai<8, 4, 32>(src, w, h, out, [&](const uint8_t *s, int i) { return pal[s[i]]; }); break;
+    case 10: urai<4, 4, 32>(src, w, h, out, [&](const uint8_t *s, int i) { return lut(be16(s + 2 * i) & 0x3FFF); }); break;
     case 14: cmpr_rgba(src, w, h, out); break;
     }
 }
