@@ -4,6 +4,7 @@ uint32_t xf[0x1060], arr_base[16], arr_stride[16];
 int32_t tevraw[8][4];              // [0-3] register PREV..C2, [4-7] konstanta K0-K3 (r, g, b, a)
 bool ubah_xf = true, ubah_bp = true;   // ada register yang nilainya berubah sejak perintah gambar terakhir
 GxFrame g_build, g_ready;          // sedang disusun / siap diambil thread tampilan
+void tahan_tekstur(std::shared_ptr<const GxTexture> t) { g_build.tekstur.push_back(std::move(t)); }
 bool g_has_ready;
 pthread_mutex_t front_lock = PTHREAD_MUTEX_INITIALIZER;
 pthread_cond_t front_cond = PTHREAD_COND_INITIALIZER;
@@ -310,7 +311,7 @@ void susun_ikatan(GxPerintah &d, const GxPipe &p) {
     for (uint32_t i = 0; i < nind; i++) pakai |= 1u << ((iref >> (6 * i)) & 7);
     for (uint32_t m = 0; m < 8; m++) {
         GxBind &b = d.ikat[m];
-        b.tex.reset();
+        b.tex = nullptr;
         b.salinan = 0;
         b.sampler = 0;
         if (!(pakai >> m & 1)) continue;
@@ -434,19 +435,21 @@ void draw(uint8_t op, const uint8_t *data, uint32_t count, uint32_t vsize) {
 
 // ---------------- model yang tidak berubah ----------------
 // Primitif berurutan di dalam display list diurai sekali, vertex kembarnya disatukan, lalu dipakai ulang selama isi
-// display list dan larik sumbernya sama. Isi diperiksa per blok 512 byte; hasil periksa berlaku sampai game
+// display list dan larik sumbernya sama. Kalau hanya lariknya yang berubah, susunannya tetap dipakai. Isi diperiksa per blok 512 byte; hasil periksa berlaku sampai game
 // menyatakan data vertex berubah (perintah 0x48) atau frame selesai.
 struct Rentang { const uint8_t *p; uint32_t len; uint64_t sidik; };
 struct Simpanan {
-    uint32_t len = 0, nvertex = 0, dipakai = 0, tunda = 0, meleset = 0;
+    uint32_t len = 0, nvertex = 0, dipakai = 0, tunda = 0, meleset = 0, masa = 0;
     uint64_t draws = 0, asal = 0;
-    std::vector<Rentang> rentang;
-    std::vector<uint8_t> vertex;
+    std::vector<Rentang> rentang;      // [0] = display list-nya sendiri, sisanya larik yang dibaca
+    std::vector<uint8_t> unik;         // vertex mentah (indeks larik) tanpa kembaran, untuk mengisi ulang `vertex`
+    std::vector<uint8_t> vertex;       // kosong = model yang digerakkan CPU: diisi ulang dari larik tiap digambar
     std::vector<uint16_t> indeks;
 };
 std::unordered_map<uint64_t, Simpanan> g_simpanan;
 size_t g_simpanan_byte;
 uint32_t g_masa = 1;               // naik saat hasil periksa blok harus diulang
+const uint8_t *g_tolak;            // deretan yang ditolak deret() digambar satu per satu sampai alamat ini, tanpa bertanya lagi
 
 uint64_t sidik_blok(const uint8_t *p) {
     static struct { const uint8_t *p; uint32_t masa; uint64_t v; } memo[8192];
@@ -462,7 +465,7 @@ uint64_t sidik_rentang(const uint8_t *p, uint32_t len) {   // blok rata 512; RAM
     return h;
 }
 bool urai_simpanan(Simpanan &s, const uint8_t *p, size_t len, uint32_t f, const Plan &pl, uint32_t vsize) {
-    static std::vector<uint8_t> unik;
+    std::vector<uint8_t> &unik = s.unik;
     static std::vector<int32_t> meja;
     static std::vector<uint16_t> peta;
     size_t at = 0, akhir = 0, total = 0;
@@ -527,8 +530,10 @@ bool urai_simpanan(Simpanan &s, const uint8_t *p, size_t len, uint32_t f, const 
     tulis_vertex_ke(pl, unik.data(), n, vsize, s.vertex.data());
     return true;
 }
+size_t isi_simpanan(const Simpanan &s) { return s.vertex.capacity() + s.unik.capacity(); }
 // Gambar deretan primitif di `p`; hasil = byte yang sudah dikerjakan, 0 = kerjakan lewat jalur biasa.
 size_t deret(const uint8_t *p, size_t len) {
+    if (p < g_tolak && p >= g_tolak - 0x10000) return 0;
     const uint32_t f = p[0] & 7;
     if (p[0] >= 0xA8 || (bpreg[0] >> 14 & 3) == 3) return 0;
     const Plan &pl = plan_vertex(f);
@@ -536,24 +541,45 @@ size_t deret(const uint8_t *p, size_t len) {
     if (pl.nmtx) kunci ^= (uint64_t(xf[0x1019]) << 32 | xf[0x1018]) * 0xD6E8FEB86659FD93ull;
     Simpanan &s = g_simpanan[kunci];
     s.dipakai = frame_no;
-    if (s.tunda > frame_no) return 0;
+    if (s.tunda > frame_no) { g_tolak = p + s.len; return 0; }
     bool ada = s.nvertex != 0;
-    for (size_t i = 0; ada && i < s.rentang.size(); i++) ada = sidik_rentang(s.rentang[i].p, s.rentang[i].len) == s.rentang[i].sidik;
+    if (ada && s.masa != g_masa) {
+        ada = sidik_rentang(s.rentang[0].p, s.rentang[0].len) == s.rentang[0].sidik;
+        // Model yang digerakkan CPU: susunannya tetap, hanya isi lariknya yang baru. Cukup vertexnya yang diisi ulang;
+        // sesudah tiga kali berturut-turut lariknya tidak diperiksa lagi (dicoba lagi tiap 128 frame).
+        if (ada && s.meleset >= 3 && ((frame_no + s.nvertex) & 127) == 0) s.meleset = 2;
+        if (ada && s.meleset < 3) {
+            bool beda = false;
+            for (size_t i = 1; i < s.rentang.size(); i++) {
+                Rentang &x = s.rentang[i];
+                const uint64_t h = sidik_rentang(x.p, x.len);
+                if (h != x.sidik) { x.sidik = h; beda = true; }
+            }
+            s.meleset = beda ? s.meleset + 1 : 0;
+            if (s.meleset >= 3) s.vertex.clear();
+            else if (beda || s.vertex.empty()) {
+                s.vertex.resize(size_t(s.nvertex) * pl.stride);
+                tulis_vertex_ke(pl, s.unik.data(), s.nvertex, vertex_size_cepat(f), s.vertex.data());
+            }
+        }
+    }
     if (!ada) {
-        // yang isinya berubah terus (dianimasikan CPU) tidak disimpan dulu
-        if (s.nvertex && ++s.meleset >= 3) { s.tunda = frame_no + 120; s.meleset = 0; s.nvertex = 0; return 0; }
-        g_simpanan_byte -= s.vertex.capacity();
+        g_simpanan_byte -= isi_simpanan(s);
         const bool jadi = urai_simpanan(s, p, len, f, pl, vertex_size_cepat(f));
-        g_simpanan_byte += s.vertex.capacity();
-        if (!jadi) { s.nvertex = 0; s.tunda = frame_no + 600; return 0; }
-    } else if (s.meleset && frame_no % 64 == 0) s.meleset = 0;
+        g_simpanan_byte += isi_simpanan(s);
+        s.meleset = 0;
+        if (!jadi) { s.nvertex = 0; s.tunda = frame_no + 600; g_tolak = p + s.len; return 0; }
+    }
+    s.masa = g_masa;
     st.draws += s.draws;
     st.vertices += s.asal;
     siap_gambar(0, s.nvertex, pl);
     const uint32_t dasar = g_nvertex;
     const size_t av = g_build.vertex.size(), ai = g_build.indeks.size(), n = s.indeks.size();
-    g_build.vertex.resize(av + s.vertex.size());
-    memcpy(g_build.vertex.data() + av, s.vertex.data(), s.vertex.size());
+    const size_t nv = size_t(s.nvertex) * pl.stride;
+    g_build.vertex.resize(av + nv);
+    if (s.meleset < 3) memcpy(g_build.vertex.data() + av, s.vertex.data(), nv);
+    else tulis_vertex_ke(pl, s.unik.data(), s.nvertex, vertex_size_cepat(f), g_build.vertex.data() + av);
     g_build.indeks.resize(ai + n);
     uint16_t *o = g_build.indeks.data() + ai;
     const uint16_t *q = s.indeks.data();
@@ -566,7 +592,7 @@ void simpanan_rapikan() {
     if (frame_no % 64 && g_simpanan_byte < (48u << 20)) return;
     const uint32_t batas = g_simpanan_byte < (48u << 20) ? 300 : 2;
     for (auto it = g_simpanan.begin(); it != g_simpanan.end();) {
-        if (frame_no - it->second.dipakai > batas) { g_simpanan_byte -= it->second.vertex.capacity(); it = g_simpanan.erase(it); }
+        if (frame_no - it->second.dipakai > batas) { g_simpanan_byte -= isi_simpanan(it->second); it = g_simpanan.erase(it); }
         else ++it;
     }
 }

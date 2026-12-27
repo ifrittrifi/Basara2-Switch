@@ -29,7 +29,11 @@ extern "C" uint64_t host_us(void) {
     return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
+uint8_t g_gxTampung[GX_TAMPUNG];
+uint32_t g_gxIsi;
 namespace {
+uint8_t (&staging)[GX_TAMPUNG] = g_gxTampung;
+uint32_t &staged = g_gxIsi;
 std::vector<uint8_t> buf;
 GxStats st{};
 uint32_t vcd_lo, vcd_hi, vat_a[8], vat_b[8], vat_c[8];
@@ -123,7 +127,7 @@ size_t one(const uint8_t *p, size_t len) {
         st.display_lists++;
         const uint8_t *dl = guest_ptr(0x80000000u | (addr & 0x1FFFFFFF), size);
         if (!dl || dl_depth > 0) st.errors++;
-        else { dl_depth++; run(dl, size); dl_depth--; }
+        else { g_tolak = nullptr; dl_depth++; run(dl, size); dl_depth--; }
         return 9;
     }
     if (op == 0x61) { if (len < 5) return 0; bp(be32(p + 1)); return 5; }
@@ -150,7 +154,7 @@ size_t run(const uint8_t *p, size_t len) {
 
 // ---- antrean ke thread pengurai ----
 // Thread game hanya menampung byte FIFO; penguraian (vertex, tekstur) dikerjakan di inti CPU lain.
-constexpr size_t CHUNK = 32u << 10, QUEUE_MAX = 4u << 20;
+constexpr size_t CHUNK = GX_TAMPUNG, QUEUE_MAX = 4u << 20;
 pthread_mutex_t q_lock = PTHREAD_MUTEX_INITIALIZER;
 pthread_cond_t q_work = PTHREAD_COND_INITIALIZER, q_done = PTHREAD_COND_INITIALIZER;
 std::deque<std::vector<uint8_t>> queue;
@@ -158,8 +162,6 @@ size_t q_bytes;
 uint64_t q_sent, q_finished;
 // Penampung byte FIFO, hanya disentuh thread game yang sedang memegang giliran. Larik biasa karena diisi jutaan
 // kali per detik dengan 1-4 byte; vector::insert jauh lebih mahal.
-uint8_t staging[CHUNK];
-size_t staged;
 bool worker_up;
 
 void parse(const std::vector<uint8_t> &chunk) {
@@ -208,6 +210,7 @@ void submit() {
     if (!staged) return;
     if (!worker_up) start_worker();
     std::vector<uint8_t> chunk(staging, staging + staged);
+    st.bytes += staged;
     staged = 0;
     pthread_mutex_lock(&q_lock);
     while (q_bytes > QUEUE_MAX) pthread_cond_wait(&q_done, &q_lock);
@@ -226,7 +229,6 @@ void wait_finished(uint64_t n) {
 }  // namespace
 
 extern "C" void gx_write(const uint8_t *data, uint32_t len) {
-    st.bytes += len;
     if (len < CHUNK - staged) {   // hampir selalu: 1, 2, atau 4 byte
         uint8_t *tujuan = staging + staged;
         if (len == 4) memcpy(tujuan, data, 4);

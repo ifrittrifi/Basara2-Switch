@@ -18,6 +18,8 @@
 struct RegEntry { uint32_t address; void (*fn)(CpuContext *); };
 extern const RegEntry g_regTable[];       // dibuat saat build (reg_table.cpp), urut alamat
 extern const uint32_t g_regCount;
+extern uint8_t *g_basBlokDasar;           // memory.cpp
+static inline void pasang_dasar() { g_basDasar = g_basBlokDasar; }   // register x28, sekali tiap thread game
 extern "C" void guest_mmio_status(void);
 
 extern "C" const uint8_t kMkwGuestRegion = 1;
@@ -92,9 +94,9 @@ void ShowRuntimeFatalPopup(std::string_view what, std::string_view details) noex
     host_guest_halt();
 }
 
-extern "C" void GX_HLE_FIFO_Write8(uint8_t v) { gx_write(&v, 1); }
-extern "C" void GX_HLE_FIFO_Write16(uint16_t v) { v = __builtin_bswap16(v); gx_write(reinterpret_cast<uint8_t *>(&v), 2); }
-extern "C" void GX_HLE_FIFO_Write32(uint32_t v) { v = __builtin_bswap32(v); gx_write(reinterpret_cast<uint8_t *>(&v), 4); }
+extern "C" void GX_HLE_FIFO_Write8(uint8_t v) { gx_tulis(v); }
+extern "C" void GX_HLE_FIFO_Write16(uint16_t v) { gx_tulis(uint16_t(__builtin_bswap16(v))); }
+extern "C" void GX_HLE_FIFO_Write32(uint32_t v) { gx_tulis(uint32_t(__builtin_bswap32(v))); }
 extern "C" void GX_HLE_FIFO_WriteFloat(float f) { uint32_t v; __builtin_memcpy(&v, &f, 4); GX_HLE_FIFO_Write32(v); }
 extern "C" void GX_HLE_FIFO_WriteCommand(uint8_t c, uint32_t a, uint32_t b) { GX_HLE_FIFO_Write8(c); GX_HLE_FIFO_Write32(a); GX_HLE_FIFO_Write32(b); }
 extern "C" void GX_HLE_FIFO_WriteBurst(const uint8_t *d, uint32_t n) { gx_write(d, n); }
@@ -157,6 +159,7 @@ void sim_tumpukan(const char *);
 #include "hooks.inc"
 
 extern "C" void guest_run(void) {
+    pasang_dasar();
     g_info.resize(g_regCount);
     for (uint32_t i = 0; i < g_regCount; i++) {
         g_info[i].address = g_regTable[i].address;

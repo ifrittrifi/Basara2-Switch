@@ -14,6 +14,7 @@
 #include <map>
 #include <pthread.h>
 #include <signal.h>
+#include <ucontext.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -194,9 +195,12 @@ static void *skrip_thread(void *path) {
 }
 
 extern pthread_t g_fiberRunning;
-static void on_crash(int sig) {
+static void on_crash(int sig, siginfo_t *si, void *uc) {
     signal(sig, SIG_DFL);
-    printf("[crash] sinyal %d\n", sig);
+    extern uint8_t *g_basBlokDasar;
+    printf("[crash] sinyal %d alamat game 0x%llX\n", sig, (unsigned long long)((uint8_t *)si->si_addr - g_basBlokDasar));
+    for (int i = 0; i < 16; i++) printf("%llx ", (unsigned long long)((ucontext_t *)uc)->uc_mcontext.gregs[i]);
+    putchar('\n');
     stack_dump("crash");
     guest_status();
     _exit(0);
@@ -215,7 +219,7 @@ int main(int argc, char **argv) {
     const int seconds = atoi(argv[2]);
     void *warm[1]; backtrace(warm, 1);   // muat libgcc sebelum dipakai di signal handler
     struct sigaction sa{};
-    sa.sa_handler = on_crash; sa.sa_flags = SA_ONSTACK;
+    sa.sa_sigaction = on_crash; sa.sa_flags = SA_ONSTACK | SA_SIGINFO;
     for (int s : {SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGABRT}) sigaction(s, &sa, nullptr);
     sa.sa_handler = on_sample; sa.sa_flags = SA_ONSTACK | SA_RESTART;
     sigaction(SIGUSR1, &sa, nullptr);

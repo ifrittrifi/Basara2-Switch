@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
-"""Tambal header WiiCompiled: semua akses memori guest lewat jalur terperiksa.
+"""Tambal WiiCompiled untuk port ini: memori datar, hitungan pecahan langsung, dan penerjemah.
 
-Kode hasil rekompilasi punya jalur cepat (mis. FlatWriteRam* untuk stack) yang menulis
-langsung ke alamat tetap. Runtime kita belum memetakan memori di sana, jadi jalur itu crash.
 Pakai: patch_wc.py <dir WiiCompiled>
 """
 import re
@@ -20,15 +18,6 @@ def sub(path, pattern, repl, count=1):
     path.write_text(new)
 
 
-def by_size(prefix, addr, value=None):
-    lines = []
-    for size, bits in ((1, 8), (2, 16), (4, 32), (8, 64)):
-        call = f"Memory::{prefix}{bits}({addr}" + (f", static_cast<uint{bits}_t>({value}))" if value else ")")
-        body = f"{call}; return;" if value else f"return static_cast<T>({call});"
-        lines.append(f"    if constexpr (sizeof(T) == {size}) {{ {body} }}")
-    return "\n".join(lines) + "\n"
-
-
 # Semua thread guest berbagi satu CpuContext dan hanya satu yang berjalan pada satu waktu, jadi variabel ini
 # tidak perlu per-thread. Di Switch setiap akses thread_local lewat __emutls_get_address (~11% CPU).
 sub(inc / "cpu_context.h", r"inline thread_local CpuContext\* g_currentCpuContext", "inline CpuContext* g_currentCpuContext")
@@ -36,50 +25,182 @@ sub(inc / "exec_guard.h", r"inline thread_local uint32_t g_currentTranslatedExec
     "inline uint32_t g_currentTranslatedExecutionAddress")
 sub(inc / "dispatch.h", r"inline thread_local IndirectResolvedDispatchMemoEntry", "inline IndirectResolvedDispatchMemoEntry")
 
-mem = inc / "memory_access.h"
-for name, args, kind, addr in (
-    ("FlatLoad", r"uint32_t address", "Read", "address"),
-    ("FlatStore", r"uint32_t address, T value", "Write", "address"),
-    ("FlatLoadD", r"uint32_t base", "Read", "FlatDispAddress<D>(base)"),
-    ("FlatStoreD", r"uint32_t base, T value", "Write", "FlatDispAddress<D>(base)"),
-):
-    ret = "T" if kind == "Read" else "void"
-    body = by_size(kind, addr, "value" if kind == "Write" else None)
-    sub(mem, rf"(MKW_MEMORY_FORCE_INLINE {ret} {name}\({args}\) \{{\n)(?:.*\n)*?\}}\n",
-        lambda m: m.group(1) + body + "}\n")
+def isi(path, tanda, badan, ke=0):
+    """Ganti badan fungsi yang diawali teks `tanda` (tepat sampai sebelum kurung kurawalnya)."""
+    t = path.read_text()
+    a = -1
+    for _ in range(ke + 1):
+        a = t.find(tanda, a + 1)
+        if a < 0:
+            sys.exit(f"patch_wc: {path.name}: '{tanda}' tidak ada")
+    b = t.index("{", a + len(tanda))
+    if t[a + len(tanda):b].strip():
+        sys.exit(f"patch_wc: {path.name}: '{tanda}' bukan awal badan fungsi")
+    n, z = 0, b
+    while True:
+        n += {"{": 1, "}": -1}.get(t[z], 0)
+        z += 1
+        if not n:
+            break
+    path.write_text(t[:b] + "{\n" + badan.strip("\n") + "\n}" + t[z:])
 
-# Akses "resolved" (beberapa field lewat satu pointer) dan paired-single meminta pointer host. Dalam mode
-# terperiksa aslinya selalu memberi null, sehingga SEMUA akses itu jatuh ke jalur paling lambat. Beri pointer
-# dari tabel bias bila seluruh rentang ada di satu potongan RAM; selain itu (MMIO, FIFO GX, tepi wilayah)
-# tetap null. Tabel "readable" dipakai juga untuk tulis: penjadwal game diarahkan ke tabel kosong di sana.
-sub(mem, r"(?=// Flat form: guest_flat_memory)",
-    "MKW_MEMORY_FORCE_INLINE uint8_t* InaHost(uint32_t start, uint32_t length) {\n"
-    "    const uintptr_t bias = g_fullReadablePageBias[start >> kPageShift];\n"
-    "    if (bias == 0 || g_fullReadablePageBias[(start + length - 1u) >> kPageShift] != bias) [[unlikely]]\n"
-    "        return nullptr;\n"
-    "    return reinterpret_cast<uint8_t*>((bias - 1u) + start);\n"
-    "}\n\n")
-sub(mem, r"if \(GuestFlat::RequiresCheckedAccess\(\)\) \{\n(?:\s*//.*\n)*\s*\(void\)needsWrite;\n\s*return nullptr;\n\s*\}",
-    "if (GuestFlat::RequiresCheckedAccess()) { (void)needsWrite; return InaHost(guestStart, length); }")
-sub(mem, r"if \(GuestFlat::RequiresCheckedAccess\(\) \|\| length == 0 \|\| length > window\) return nullptr;",
-    "if (length == 0 || length > window) return nullptr;\n"
-    "    if (GuestFlat::RequiresCheckedAccess()) return InaHost(address, length);")
-sub(mem, r"if \(GuestFlat::RequiresCheckedAccess\(\) \|\| PsqPairWindowNeedsPolicy<D>\(base\)\) \[\[unlikely\]\]",
-    "if (GuestFlat::RequiresCheckedAccess()) return InaHost(address, 8);\n"
-    "    if (PsqPairWindowNeedsPolicy<D>(base)) [[unlikely]]")
-# salinan cepat lewat alamat flat tetap: alamat itu tidak dipetakan di sini
-sub(mem, r"(?=    if \(!g_fullReadablePageBias\[from >> kPageShift\] \|\|)",
-    "    if (GuestFlat::RequiresCheckedAccess()) return;\n")
+
+# ---------------- memori datar ----------------
+# RAM game (0x80000000-0x93FFFFFF) diletakkan menyambung di satu blok host, jadi alamat host = dasar + alamat game.
+# `dasar` ditaruh di register x28 (Switch) sehingga tidak perlu dibaca dari memori. Selain RAM ber-cache (register
+# perangkat keras, FIFO GX, locked cache, alamat fisik) lewat jalur "Slow" runtime/memory.cpp seperti sebelumnya:
+# satu perbandingan bertanda, tanpa membaca tabel. func_80362C48 (penjadwal) dikompilasi dengan BAS_LAMBAT: semua
+# bacaannya lewat jalur "Slow", karena loop idle game terdeteksi di sana.
+flat = inc / "flat_memory.h"
+sub(flat, r"#define MKW_FLAT_GUEST_BASE .*\n", "#define MKW_FLAT_GUEST_BASE (g_basDasar)\n")
+sub(flat, r"(?=namespace GuestFlat \{\n)", """#if defined(__SWITCH__)
+register uint8_t* g_basDasar asm("x28");   // -ffixed-x28; diisi di awal tiap thread game (guest.cpp)
+#else
+extern uint8_t* g_basDasar;
+#endif
+inline bool bas_ram(uint32_t a) {
+#ifdef BAS_LAMBAT
+    return false;
+#else
+    // bit teratas 10 (0x80000000-0xBFFFFFFF): a + a meluap sebagai bilangan bertanda. Dua instruksi, tanpa konstanta
+    int32_t buang;
+    return __builtin_sadd_overflow(static_cast<int32_t>(a), static_cast<int32_t>(a), &buang);
+#endif
+}
+
+""")
+sub(flat, r"#if defined\(MKW_GUEST_FLAT_FIXED_PAGE_SIZE\)\n(.*\n)#else\n(?:.*\n)*?#endif\n", lambda m: m.group(1))
+sub(flat, r"#define MKW_GUEST_FLAT_FIXED_PAGE_SIZE 1\n", "")
+sub(flat, r"kFlatFoldsDisplacement = false", "kFlatFoldsDisplacement = true")
+
+pol = inc / "flat_write_policy.h"
+sub(pol, r"inline constexpr bool FlatWriteSpanNeedsPolicy", "inline bool FlatWriteSpanNeedsPolicy")
+isi(pol, "FlatWriteSpanNeedsPolicy(uint32_t address, uint32_t length)", "    (void)length;\n    return !bas_ram(address);")
+sub(pol, r"inline constexpr bool PsqPairWindowNeedsPolicy", "inline bool PsqPairWindowNeedsPolicy")
+isi(pol, "PsqPairWindowNeedsPolicy(uint32_t base)", "    return !bas_ram(base);")
+sub(flat, r'#include "guest_abi/flat_write_policy.h"\n', "")
+sub(flat, r"\Z", '\n#include "guest_abi/flat_write_policy.h"\n')
+
+mem = inc / "memory_access.h"
+sub(mem, r"kFlatMmioReadsTrap = true", "kFlatMmioReadsTrap = false")
+isi(mem, "FlatWriteNeedsPolicy(uint32_t address)", "    return !bas_ram(address);")
+sub(mem, r"constexpr bool FlatDispMayWriteMmio", "bool FlatDispMayWriteMmio")
+isi(mem, "FlatDispMayWriteMmio(uint32_t base)", "    return !bas_ram(base);")
+isi(mem, "bool needsRead, bool needsWrite)", """    (void)needsRead; (void)needsWrite;
+    const uint32_t guestStart = base + static_cast<uint32_t>(minOffset);
+    if (length == 0 || length > kPageSize || !bas_ram(guestStart)) [[unlikely]] return nullptr;
+    uint8_t* host = MKW_FLAT_GUEST_BASE + guestStart;
+    __builtin_assume(host != nullptr);
+    return host;""")
+isi(mem, "ResolveStackRangeHost(uint32_t address, uint32_t length)", """    (void)length;
+    uint8_t* host = MKW_FLAT_GUEST_BASE + address;   // tumpukan selalu di RAM
+    __builtin_assume(host != nullptr);
+    return host;""")
+
+
+def ukuran(baca, alamat, host):
+    b = [f"    if (bas_ram({alamat[0]})) [[likely]] {{", f"        const uint8_t* p = {host};", "        T v; std::memcpy(&v, p, sizeof(T)); return MaybeByteSwap(v);", "    }"] if baca else \
+        [f"    const T v = MaybeByteSwap(value); std::memcpy({host}, &v, sizeof(T));"]
+    if baca:
+        for n, bit in ((1, 8), (2, 16), (4, 32), (8, 64)):
+            b.append(f"    if constexpr (sizeof(T) == {n}) return static_cast<T>(Read{bit}Slow({alamat[1]}));")
+    return "\n".join(b)
+
+
+# tulis: pemanggilnya sudah memeriksa bas_ram (FlatWriteNeedsPolicy), atau alamatnya pasti RAM (FlatWriteRam*)
+isi(mem, "T FlatLoad(uint32_t address)", ukuran(True, ("address", "address"), "MKW_FLAT_GUEST_BASE + address"))
+isi(mem, "void FlatStore(uint32_t address, T value)", ukuran(False, None, "MKW_FLAT_GUEST_BASE + address"))
+isi(mem, "T FlatLoadD(uint32_t base)", ukuran(True, ("base", "FlatDispAddress<D>(base)"), "FlatDispHost<D>(base)"))
+isi(mem, "void FlatStoreD(uint32_t base, T value)", ukuran(False, None, "FlatDispHost<D>(base)"))
+isi(mem, "FlatZero32(uint32_t address)", """    const uint32_t aligned = address & ~31u;
+    if (bas_ram(aligned)) [[likely]] { std::memset(MKW_FLAT_GUEST_BASE + aligned, 0, 32u); return; }
+    WriteZero32Slow(aligned);""")
+isi(mem, "bool TryReadGuestScalar(uint32_t address, T& outValue)", """    if (!bas_ram(address)) [[unlikely]] return false;
+    T value; std::memcpy(&value, MKW_FLAT_GUEST_BASE + address, sizeof(T));
+    outValue = MaybeByteSwap(value);
+    return true;""")
+for n in ("TryWriteGuestScalarCoarse", "TryWriteGuestScalar", "TryWriteStackScalarCoarse"):
+    isi(mem, f"bool {n}(uint32_t address, T value)", """    if (!bas_ram(address)) [[unlikely]] return false;
+    const T swapped = MaybeByteSwap(value);
+    std::memcpy(MKW_FLAT_GUEST_BASE + address, &swapped, sizeof(T));
+    return true;""")
+isi(mem, "TryGetPointerCoarse(uint32_t address, uint8_t*& pointer)", """    pointer = MKW_FLAT_GUEST_BASE + address;
+    return bas_ram(address);""")
+# baca lewat r1 (tumpukan, selalu di RAM): tanpa pemeriksaan. Dipasang oleh tools/susun_panggilan.py
+sub(mem, r"(template <int32_t D> MKW_MEMORY_FORCE_INLINE uint8_t FlatRead8D\(uint32_t base\) \{)", lambda m: """template <typename T, int32_t D> MKW_MEMORY_FORCE_INLINE T FlatLoadRamD(uint32_t base) {
+    T v; std::memcpy(&v, FlatDispHost<D>(base), sizeof(T)); return MaybeByteSwap(v);
+}
+template <int32_t D> MKW_MEMORY_FORCE_INLINE uint8_t FlatReadRam8D(uint32_t base) { return FlatLoadRamD<uint8_t, D>(base); }
+template <int32_t D> MKW_MEMORY_FORCE_INLINE uint16_t FlatReadRam16D(uint32_t base) { return FlatLoadRamD<uint16_t, D>(base); }
+template <int32_t D> MKW_MEMORY_FORCE_INLINE uint32_t FlatReadRam32D(uint32_t base) { return FlatLoadRamD<uint32_t, D>(base); }
+template <int32_t D> MKW_MEMORY_FORCE_INLINE double FlatReadRamFloat32D(uint32_t base) { return PpcWidenSingleBitsInline(FlatReadRam32D<D>(base)); }
+template <int32_t D> MKW_MEMORY_FORCE_INLINE double FlatReadRamFloat32D(uint32_t base, float& shadow) { return PpcWidenSingleBitsInline(FlatReadRam32D<D>(base), shadow); }
+template <int32_t D> MKW_MEMORY_FORCE_INLINE double FlatReadRamFloat64D(uint32_t base) { return PpcBitCastToDoubleInline(FlatLoadRamD<uint64_t, D>(base)); }
+
+""" + m.group(1))
 psq = inc.parent / "isa/ppc_isa_quantized.h"
-for name, size in (("FlatHost", "Size"), ("ReadableHost", "8"), ("WritableHost", "8")):
-    sub(psq, rf"(PpcTryGetPsq{name}Inline\(uint32_t addr\)\n\{{(?:.*\n)*?\s*if \(GuestFlat::RequiresCheckedAccess\(\)\) \[\[unlikely\]\]\n\s*)return nullptr;",
-        lambda m: m.group(1) + f"return MemoryInline::InaHost(addr, {size});")
+isi(psq, "PpcTryGetPsqReadableHostInline(uint32_t addr)", """    if (!bas_ram(addr)) [[unlikely]] return nullptr;
+    const uint8_t* host = MKW_FLAT_GUEST_BASE + addr;
+    __builtin_assume(host != nullptr);
+    return host;""")
+isi(psq, "PpcTryGetPsqWritableHostInline(uint32_t addr)", """    if (!bas_ram(addr)) [[unlikely]] return nullptr;
+    uint8_t* host = MKW_FLAT_GUEST_BASE + addr;
+    __builtin_assume(host != nullptr);
+    return host;""")
+isi(psq, "PpcTryGetPsqFlatHostInline(uint32_t addr)", """    if (!bas_ram(addr)) [[unlikely]] return nullptr;
+    uint8_t* host = MKW_FLAT_GUEST_BASE + addr;
+    __builtin_assume(host != nullptr);
+    return host;""")
+isi(psq, "PpcTryGetPsqFlatWritableHostInline(uint32_t addr)", "    return PpcTryGetPsqFlatHostInline<Size>(addr);")
+isi(psq, "PpcLoadPairPsqFloatDInline(uint32_t addr)", """    if (!bas_ram(addr)) [[unlikely]] return PpcLoadPairPsqFloatFastInline(addr);
+    return PpcLoadPairPsqFloatFromHostInline(MemoryInline::FlatDispHost<D>(addr - static_cast<uint32_t>(D)));""")
+
+# ---------------- bilangan pecahan ----------------
+# Bawaannya memeriksa tiap hasil (NaN, subnormal, pembulatan 25 bit) agar sama persis sampai bit terakhir dengan CPU Wii:
+# 5-20 instruksi per hitungan. Di sini hitungan ARM langsung dipakai. Bedanya hanya isi NaN, bilangan di bawah 2^-126,
+# dan sesekali satu bit terakhir pada fmadds yang jatuh tepat di tengah.
+flo = inc.parent / "isa/ppc_isa_float.h"
+isi(flo, "PpcForceSingleValueInline(double value)", "    return static_cast<float>(value);")
+isi(flo, "PpcForce25BitInline(double value)", "    return value;")
+isi(flo, "PpcFlushSingleForNiInline(float value)", "    return value;")
+isi(flo, "PpcFpModeOperandInline(T value)", "    return value;")
+isi(flo, "PpcSingleResultNeedsGenericInline(float result)", "    (void)result; return false;")
+isi(flo, "PpcNeedsNiRecheckInline(float value)", "    (void)value; return false;")
+isi(flo, "PpcAccurateSingleMaddIntermediateInline(double a, double c, double b)", "    return std::fma(a, c, Subtract ? -b : b);")
+isi(flo, "PpcPsMaddLaneAddendInline(float b)", "    return Subtract ? -b : b;")
+isi(flo, "PpcSingleValueInline(PpcLoadedSingle v)", "    return v.value;")
+isi(flo, "PpcSingleBitsWidenOnHostInline(uint32_t value)", "    (void)value; return true;")
+isi(flo, "PpcPairedSumInline(float a, float b)", "    return a + b;")
+isi(flo, "PpcRoundedMaddInline(double a, double c, double b)", """    const float result = static_cast<float>(PpcAccurateSingleMaddIntermediateInline<Subtract, SingleMultiplier>(a, c, b));
+    return Negate ? -result : result;""")
+isi(flo, "PpcFnmaddInline(double a, double c, double b)", "    return -std::fma(a, c, b);")
+isi(flo, "PpcFnmsubInline(double a, double c, double b)", "    return -std::fma(a, c, -b);")
+isi(mem, "ConvertPpcDoubleToSingleBits(double value)", "    return PpcBitCastToU32Inline(static_cast<float>(value));")
+isi(mem, "ConvertPpcKnownSingleToSingleBits(double value)", "    return PpcBitCastToU32Inline(static_cast<float>(value));")
+isi(mem, "ConvertPpcShadowedSingleToSingleBits(double value, float shadow)", "    (void)value; return PpcBitCastToU32Inline(shadow);")
+# jalur "Slow" tidak lagi memberi bayangan "tidak diketahui": nilainya sendiri
+sub(mem, r"        shadow = kPpcUnknownSingleShadow;\n        return ReadResolvedFallbackFloat32\(a\);",
+    "        const double lambat = ReadResolvedFallbackFloat32(a);\n        shadow = static_cast<float>(lambat);\n        return lambat;")
+# mode NI sama di semua thread game: variabel biasa (thread_local di Switch lewat panggilan fungsi)
+sub(inc.parent / "isa/ppc_isa_fpenv.h", r"inline thread_local ", "inline ", 2)
+# paired single NEON: tanpa memeriksa NaN tiap hasil
+sub(flo, r"    if \(PpcPairNanLaneBitsInline\(result\) != 0\) \[\[unlikely\]\]\n        return PpcResolveNanLanes3?Inline\(.*\);\n", "", 6)
+sub(flo, r"    // NEON has no direct \"ordered compare\"; (?:.*\n)*?    return vbsl_f32\(ordered, negated, value\);", "    return negated;")
+# muat/simpan sepasang float: balik byte di register vektor, isinya disalin apa adanya
+sub(psq, r"    uint64_t raw = 0;\n    std::memcpy\(&raw, host, sizeof\(raw\)\);\n    const uint64_t swapped = __builtin_bswap64\(raw\);\n    return PpcBitCastToDoubleInline\(PpcLoadPairPsqFloatBitsPackedInline\(swapped\)\);",
+    "    return vget_lane_f64(vreinterpret_f64_u8(vrev64_u8(vld1_u8(host))), 0);")
+sub(psq, r"    const uint64_t quieted = PpcStorePairPsqFloatBitsPackedInline\(PpcBitCastToU64Inline\(value\)\);\n    const uint64_t swapped = __builtin_bswap64\(quieted\);\n    std::memcpy\(host, &swapped, sizeof\(swapped\)\);",
+    "    vst1_u8(host, vrev64_u8(vreinterpret_u8_f64(vdup_n_f64(value))));")
+# pasangan float di luar RAM (locked cache, FIFO): langsung satu akses 64 bit, tidak lewat pemilihan format
+sub(psq, r"    PPC_PsqStGeneric<W, 0u>\(gqr, addr, value\);", """    if constexpr (W == 0u) MemoryInline::Write64Slow(addr, PpcBitCastToU64Inline(value));   // ps0 di separuh atas
+    else PPC_PsqStGeneric<W, 0u>(gqr, addr, value);""")
+# nilai subnormal disimpan apa adanya
+sub(psq, r"        const uint32x2_t magnitude = vand_u32\(bits, vdup_n_u32\(0x7FFFFFFFu\)\);\n        const uint32x2_t tiny = .*\n        const uint32x2_t lanes = vbic_u32\(.*\);", "        const uint32x2_t lanes = bits;")
+isi(psq, "PpcStorePsqFloatBitsInline(uint32_t value)", "    return value;")
+isi(psq, "PpcLoadPsqFloatBitsInline(uint32_t value)", "    return value;")
 
 # Katalog fungsi bawaan Mario Kart Wii (alamatnya tidak berlaku untuk game ini)
 (inc / "native_cpu_calls.inc").write_text("")
-
-# x86-64 (simulasi) harus berperilaku sama dengan Switch: periksa saat jalan, bukan dilipat.
-sub(inc / "flat_memory.h", r"#define MKW_GUEST_FLAT_FIXED_PAGE_SIZE 1\n", "")
 
 # DMA locked cache: register 922 (DMAU) disimpan, menulis 923 (DMAL) menjalankan salinannya (runtime/memory.cpp)
 hlp = Path(sys.argv[1]) / "runtime/src/ppc_helpers.cpp"

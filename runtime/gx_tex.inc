@@ -141,7 +141,7 @@ uint64_t hash_bytes(uint64_t h, const uint8_t *p, size_t n) {
 }
 
 // Cache: di-decode ulang (dan diunggah ulang ke GPU) hanya bila isi sumbernya berubah.
-struct Cached { uint64_t hash = 0, contoh = 0; uint32_t checked = 0, tetap = 0; std::shared_ptr<const GxTexture> tex; };
+struct Cached { uint64_t hash = 0, contoh = 0; uint32_t checked = 0, tetap = 0, langkah = 256; std::shared_ptr<const GxTexture> tex; };
 std::map<std::pair<uint64_t, uint64_t>, Cached> textures;
 
 // Salinan EFB: gambarnya hanya ada di GPU. Kuncinya alamat; berlaku selama game tidak menulis tekstur lain di sana.
@@ -166,7 +166,7 @@ void tex_size(uint32_t map, int &w, int &h) {
     h = int((info >> 10) & 0x3FF) + 1;
 }
 
-std::shared_ptr<const GxTexture> texture(uint32_t map) {
+std::shared_ptr<const GxTexture> texture_cari(uint32_t map) {
     const uint32_t info = tex_reg(0x88, map), addr = (tex_reg(0x94, map) & 0xFFFFFF) << 5, fmt = (info >> 20) & 15;
     const uint32_t tl = tex_reg(0x98, map), mode0 = tex_reg(0x80, map), mode1 = tex_reg(0x84, map);
     if (!format_ada(fmt)) {
@@ -190,14 +190,16 @@ std::shared_ptr<const GxTexture> texture(uint32_t map) {
     const uint8_t *src = phys(addr, bytes);
     if (!src) { c.tex.reset(); return nullptr; }
     // Tekstur yang sudah lama tidak berubah cukup diperiksa seperempatnya; seluruhnya tiap 8 frame.
+    // Yang sudah 256 kali tetap cukup seperenam belasnya (pemeriksaan utuh tiap 8 frame tidak berubah).
+    const uint32_t langkah = c.tetap >= 256 ? 1024 : 256;
     uint64_t contoh = 0xCBF29CE484222325ull;
     if (fmt != 10 && bytes >= 4096) {
         if (indexed)   // palet kecil selalu diperiksa utuh
             contoh = hash_bytes(contoh, reinterpret_cast<const uint8_t *>(tlut + (tl & 0x3FF) * 16), fmt == 8 ? 32 : 2 * std::min<uint32_t>(256, 1024 * 16 - (tl & 0x3FF) * 16));
-        for (uint32_t i = 0; i + 64 <= bytes; i += 256) contoh = hash_bytes(contoh, src + i, 64);
-        if (c.tex && c.tetap >= 16 && contoh == c.contoh && ((frame_no + (addr >> 12)) & 7)) return c.tex;
+        for (uint32_t i = 0; i + 64 <= bytes; i += langkah) contoh = hash_bytes(contoh, src + i, 64);
+        if (c.tex && c.tetap >= 16 && langkah == c.langkah && contoh == c.contoh && ((frame_no + (addr >> 12)) & 7)) return c.tex;
     }
-    c.contoh = contoh;
+    c.contoh = contoh; c.langkah = langkah;
     uint64_t hash = hash_bytes(0xCBF29CE484222325ull, src, bytes);
     if (indexed) {
         const uint32_t at = (tl & 0x3FF) * 16, n = fmt == 8 ? 16 : fmt == 9 ? 256 : 16384;
@@ -225,6 +227,20 @@ std::shared_ptr<const GxTexture> texture(uint32_t map) {
     }
     c.tex = t;
     return c.tex;
+}
+// Register yang sama dalam satu frame = tekstur yang sama. Pemiliknya dicatat di frame (GxFrame::tekstur), sehingga
+// perintah gambar cukup menyimpan penunjuk biasa tanpa hitungan pemakaian atomik.
+void tahan_tekstur(std::shared_ptr<const GxTexture> t);
+const GxTexture *texture(uint32_t map) {
+    static struct { uint64_t a, b; uint32_t c, frame; const GxTexture *t; } memo[256];
+    const uint64_t a = uint64_t(tex_reg(0x94, map)) << 32 | tex_reg(0x88, map), b = uint64_t(tex_reg(0x98, map)) << 32 | tex_reg(0x84, map);
+    const uint32_t c = tex_reg(0x80, map);
+    auto &m = memo[((a ^ b * 31) * 0x9E3779B97F4A7C15ull ^ uint64_t(c) << 56) >> 56];
+    if (m.frame == frame_no && m.a == a && m.b == b && m.c == c) return m.t;
+    std::shared_ptr<const GxTexture> t = texture_cari(map);
+    m = {a, b, c, frame_no, t.get()};
+    if (t) tahan_tekstur(std::move(t));
+    return m.t;
 }
 void tex_rapikan() {   // buang tekstur yang 300 frame tidak dipakai
     if (frame_no % 64) return;

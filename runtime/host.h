@@ -49,3 +49,14 @@ uint64_t gx_tunggu_layar(void);                           /* mikrodetik pengurai
 #ifdef __cplusplus
 }
 #endif
+#ifdef __cplusplus
+// Penampung FIFO milik gx.cpp. Kode game menulis 1-4 byte jutaan kali per detik, jadi jalur biasanya disalin ke pemanggil.
+constexpr uint32_t GX_TAMPUNG = 32u << 10;
+extern uint8_t g_gxTampung[GX_TAMPUNG];
+extern uint32_t g_gxIsi;
+template <class T> inline void gx_tulis(T v) {   // v sudah big endian
+    const uint32_t i = g_gxIsi;
+    if (__builtin_expect(i + sizeof(T) < GX_TAMPUNG, 1)) { __builtin_memcpy(g_gxTampung + i, &v, sizeof(T)); g_gxIsi = i + sizeof(T); }
+    else gx_write(reinterpret_cast<const uint8_t *>(&v), sizeof(T));
+}
+#endif

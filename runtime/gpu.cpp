@@ -313,7 +313,7 @@ bool upload(VkCommandBuffer cmd, unsigned slot, const GxFrame &f) {
     for (const GxPerintah &p : f.perintah)
         if (p.jenis == GX_GAMBAR)
             for (const GxBind &b : p.ikat)
-                if (b.tex) want(b.tex.get());
+                if (b.tex) want(b.tex);
     VkDeviceSize total = 0;
     for (const GxTexture *t : todo) total += (t->px.size() + 15) & ~size_t(15);
     Buffer &sb = slots[slot].staging;

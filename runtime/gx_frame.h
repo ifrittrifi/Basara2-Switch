@@ -36,7 +36,7 @@ struct GxPipe {
     bool operator==(const GxPipe &o) const { return __builtin_memcmp(this, &o, sizeof *this) == 0; }
 };
 struct GxBind {
-    std::shared_ptr<const GxTexture> tex;
+    const GxTexture *tex = nullptr;  // dimiliki GxFrame::tekstur
     uint32_t salinan = 0;           // != 0: hasil salinan EFB dengan kunci ini
     uint32_t sampler = 0;           // bit 0-1 ulang s, 2-3 ulang t, 4 mag, 5 min, 6-7 mip, 8-15 lod min, 16-23 lod maks, 24-31 bias
 };
@@ -59,7 +59,8 @@ struct GxFrame {
     Tampung<uint16_t> indeks;
     std::vector<GxPipe> pipa;
     std::vector<GxPerintah> perintah;
+    std::vector<std::shared_ptr<const GxTexture>> tekstur;
     bool kosong() const { return perintah.empty(); }
-    void bersih() { vertex.clear(); reg.clear(); indeks.clear(); pipa.clear(); perintah.clear(); }
+    void bersih() { vertex.clear(); reg.clear(); indeks.clear(); pipa.clear(); perintah.clear(); tekstur.clear(); }
 };
 bool gx_take_frame(GxFrame &out);

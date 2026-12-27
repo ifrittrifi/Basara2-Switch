@@ -27,7 +27,7 @@ runtime)
   while read -r d; do inc="$inc -isystem $d"; done < <("$GXX" -E -x c++ - -v </dev/null 2>&1 \
     | sed -n '/#include <...> search starts here:/,/End of search list./p' | grep '^ ' | sed 's/^ //' \
     | grep -vE '/gcc/aarch64-none-elf/[0-9.]+/include(-fixed)?$')
-  CLANG="clang++ --target=aarch64-none-elf --sysroot=$DKA/aarch64-none-elf -mcpu=cortex-a57+crypto -fPIE -ffunction-sections -femulated-tls -D__SWITCH__ -D_GNU_SOURCE $inc -std=gnu++17 -O1 -fno-fast-math -ffp-contract=off -fno-strict-aliasing -w -I$WC/runtime/include -I$MINE/runtime"
+  CLANG="clang++ --target=aarch64-none-elf --sysroot=$DKA/aarch64-none-elf -mcpu=cortex-a57+crypto -fPIE -ffixed-x28 -ffunction-sections -femulated-tls -D__SWITCH__ -D_GNU_SOURCE $inc -std=gnu++17 -O1 -fno-fast-math -ffp-contract=off -fno-strict-aliasing -w -I$WC/runtime/include -I$MINE/runtime"
   for f in "$MINE/runtime/guest.cpp" "$MINE/runtime/memory.cpp" "$WC/runtime/src/ppc_helpers.cpp" \
            "$WC/runtime/src/ppc_quantized.cpp" "$WC/runtime/src/fpu_helpers.cpp"; do
     # semuanya jalur panas: akses memori, pencampur suara, matematika paired-single
@@ -49,16 +49,15 @@ link)
     echo '#include <stdint.h>'
     echo 'struct CpuContext; struct RegEntry { uint32_t address; void (*fn)(CpuContext *); };'
     sed 's/.*/extern "C" void func_&(CpuContext *);/' "$O/funcs.txt"
+    "$NM" --defined-only "$LIB" | awk '$2=="T" && $3 ~ /^jaga_[0-9A-F]+$/ {print "extern \"C\" void " $3 "(CpuContext *);"}'
     echo 'extern const RegEntry g_regTable[]; const RegEntry g_regTable[] = {'
-    sed 's/.*/{0x&u, func_&},/' "$O/funcs.txt"
+    # fungsi yang register pecahannya perlu dijaga dipanggil lewat pembungkusnya (tools/susun_panggilan.py)
+    "$NM" --defined-only "$LIB" | awk '$2=="T" && $3 ~ /^jaga_[0-9A-F]+$/ {print substr($3,6)}' | sort -u > "$O/jaga.txt"
+    awk 'NR==FNR {j[$1]=1; next} {print "{0x" $1 "u, " ($1 in j ? "jaga_" : "func_") $1 "},"}' "$O/jaga.txt" "$O/funcs.txt"
     echo '};'
     echo "extern const uint32_t g_regCount; const uint32_t g_regCount = $(wc -l < "$O/funcs.txt");"
   } > "$O/reg_table.cpp"
   $GXX $ARCH -std=gnu++17 -O1 -c "$O/reg_table.cpp" -o "$O/reg_table.o"
-  # SelectThread membaca memori lewat tabel kosong (lihat memory.cpp), sisanya lewat jalur cepat
-  "$AR" p "$LIB" func_80362C48.o > "$O/sched.o"
-  "$OBJCOPY" --redefine-sym _ZN12MemoryInline22g_fullReadablePageBiasE=bas_sched_bias "$O/sched.o"
-  "$NM" -u "$O/sched.o" | grep -q bas_sched_bias || { echo "penjadwal tidak memakai tabel bias: idle tidak terdeteksi"; exit 1; }
   WRAP=""
   for a in $(grep -oE '^(TRACE|SKIP)\([0-9A-F]+|__wrap_func_[0-9A-F]{8}' "$MINE/runtime/hooks.inc" | grep -oE '[0-9A-F]{8}$'); do
     grep -qx "$a" "$O/funcs.txt" || { echo "hook menunjuk fungsi yang tidak ada: $a"; exit 1; }
