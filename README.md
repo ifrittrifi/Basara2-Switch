@@ -24,3 +24,4 @@ Diatur di `config.ini` bagian `[cheat]` (dibuat otomatis saat pertama dijalankan
 - `regen_health`, `regen_musou`, `regen_rage`: persen dari nilai maksimum yang diisi tiap 1 detik (`10` = 10%), `false` = mati. `regen_rage` = stok Hero Time.
 - `unlock_all_equipment`, `unlock_all_stage`, `unlock_all_costume`, `all_character_max`, `all_weapon_max`: `true` / `false`.
 - `aggressive_enemy`: `true` / `false`. Prajurit musuh lebih banyak dan lebih sering menyerang, bos memakai AI tingkat Ultimate. Nyawa dan damage musuh tidak berubah.
+- `gold`: nominal 1 - 9999999, dipasang tiap game dibuka atau save dimuat; `false` = mati.

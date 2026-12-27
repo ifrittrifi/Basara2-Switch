@@ -4,7 +4,7 @@
 //   karakter: +0x500 nyawa, +0x56C nyawa maks, +0x98C/+0x994 meter basara kini/maks, +0xA09/+0xA0A stok Hero Time kini/maks.
 //   Meter yang penuh diserahkan ke fungsi game (80247824, 8022FE48) agar efek dan aturannya tetap asli.
 // Unlock/max: ditulis ke data save di memori setelah save baru dibuat (8002F33C), save game pertama diimpor (80030310),
-//   atau save dimuat (80155C84). Nilai hanya dinaikkan. Tidak mengubah berkas save sampai pemain menyimpan sendiri.
+//   atau save dimuat (80155C84). Nilai hanya dinaikkan (kecuali gold). Tidak mengubah berkas save sampai pemain menyimpan sendiri.
 extern "C" void func_80247824(CpuContext *);
 extern "C" void func_8022FE48(CpuContext *);
 namespace {
@@ -94,6 +94,7 @@ void cheat_data() {
         }
         if (s.unlock_costume) { naik8(p + 60, 1); naik8(p + 61, 1); }
     }
+    if (s.gold > 0) t32(kUmum + 24, uint32_t(s.gold));                     // batas game 9999999 (80280B74)
     if (s.unlock_equipment) {
         for (int i = 0; i < 183; i++) {
             if (i == 0 || i == 19 || (i >= 32 && i <= 49) || i == 74 || i == 135 || i == 149) continue;   // nomor kosong
