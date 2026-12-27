@@ -96,3 +96,11 @@ ASLI(80030310)
 extern "C" void __wrap_func_80030310(CpuContext *c) { __real_func_80030310(c); cheat_data(); }
 ASLI(80155C84)
 extern "C" void __wrap_func_80155C84(CpuContext *c) { __real_func_80155C84(c); cheat_data(); }
+ASLI(8010CDC8)
+extern "C" void __wrap_func_8010CDC8(CpuContext *c) { __real_func_8010CDC8(c); cheat_agresif(); }
+ASLI(80155370)
+extern "C" void __wrap_func_80155370(CpuContext *c) { __real_func_80155370(c); if (g_aiJenderal && (c->gpr[3] & 0xFF) < 2) c->gpr[3] = 2; }
+ASLI(8024F05C)
+extern "C" void __wrap_func_8024F05C(CpuContext *c) { const AiJenderal ai(c->gpr[3]); __real_func_8024F05C(c); }
+ASLI(8024E91C)
+extern "C" void __wrap_func_8024E91C(CpuContext *c) { const AiJenderal ai(c->gpr[3]); __real_func_8024E91C(c); }

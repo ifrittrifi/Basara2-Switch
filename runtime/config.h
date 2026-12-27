@@ -16,6 +16,7 @@ struct Config {
     bool profil = false;
     // cheat: persen dari nilai maksimum per detik, 0 = mati
     double regen_health = 0, regen_musou = 0, regen_rage = 0;
+    bool aggressive_enemy = false;
     bool unlock_equipment = false, unlock_stage = false, unlock_costume = false, character_max = false, weapon_max = false;
 };
 const Config &config();             // dibaca sekali

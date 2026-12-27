@@ -107,4 +107,25 @@ void cheat_data() {
         t32(kUmum + 328, c32(kUmum + 328) | 0x2407FFFF);
     }
 }
+
+// ---- Musuh agresif ----
+// 8010CDC8 menghitung tiap frame seberapa berani prajurit musuh menyerang (di game asli naik sendiri bila pemain lama bertahan):
+//   8051B9BE tambahan peluang mendekat (dari 10), 8051B9C4 sudut serang di sekitar pemain (radian),
+//   8051BE25 tambahan jatah penyerang serentak, 8051BE2E jeda antarserangan (frame).
+// Dipakai angka yang sama dengan tahap 7200 frame milik game. Terukur di stage 2, pemain diam 32 detik: damage 4716 -> 16244.
+void cheat_agresif() {
+    if (!config().aggressive_enemy) return;
+    if (c8(0x8051B9BE) < 16) t8(0x8051B9BE, 16);
+    t8(0x8051BE25, uint8_t(std::min(c8(0x8051BE25) + 6, 40)));
+    if (c8(0x8051BE2E) > 10) t8(0x8051BE2E, 10);
+    if (MemoryInline::ReadFloat32Slow(0x8051B9C4) < 3.1415927f) MemoryInline::WriteFloat32Slow(0x8051B9C4, 3.1415927f);
+}
+// AI jenderal musuh (+0x508 = 0 atau 2) membaca tingkat kesulitan untuk peluang balasan, kecepatan serangan, jurus basara, dan
+// Hero Time. Selama fungsi AI itu berjalan, tingkat kesulitan dilaporkan Ultimate; hitungan nyawa dan damage tidak ikut.
+int g_aiJenderal;
+struct AiJenderal {
+    const bool ya;
+    explicit AiJenderal(uint32_t p) : ya(config().aggressive_enemy && !(c8(p + 1288) & 1)) { g_aiJenderal += ya; }
+    ~AiJenderal() { g_aiJenderal -= ya; }
+};
 }  // namespace
