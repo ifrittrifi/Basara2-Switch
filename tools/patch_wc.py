@@ -142,4 +142,10 @@ sub(jt, r"(                value = unchecked\(\(uint\)\(hi \+ low\)\);\n        
                 break;
             }
 """)
+# Bentuk bertitik (Rc=1) ps_add. ps_sub. ps_mul. ps_merge10. dst. belum dikenal penerjemah (dipakai kode Basara 2,
+# mis. 0x800A8740). Diperlakukan seperti bentuk bertitik yang sudah dikenal (ps_muls0. dst.): hasilnya sama dengan
+# bentuk tanpa titik; CR1 (tanda pengecualian FPSCR) tidak diisi.
+lps = Path(sys.argv[1]) / "translator/src/Translator.Core/Lifting/PpcLifter.PairedSingle.cs"
+sub(lps, r"(string Reg\(int idx\) => RegisterOperandName\(ops, idx\);\n)",
+    lambda m: m.group(1) + "        if (mnemonic.StartsWith(\"ps_\", StringComparison.Ordinal)) mnemonic = mnemonic.TrimEnd('.');\n")
 print("patch_wc: ok")
