@@ -191,7 +191,9 @@ std::shared_ptr<const GxTexture> texture(uint32_t map) {
     if (!src) { c.tex.reset(); return nullptr; }
     // Tekstur yang sudah lama tidak berubah cukup diperiksa seperempatnya; seluruhnya tiap 8 frame.
     uint64_t contoh = 0xCBF29CE484222325ull;
-    if (!indexed && bytes >= 4096) {
+    if (fmt != 10 && bytes >= 4096) {
+        if (indexed)   // palet kecil selalu diperiksa utuh
+            contoh = hash_bytes(contoh, reinterpret_cast<const uint8_t *>(tlut + (tl & 0x3FF) * 16), fmt == 8 ? 32 : 2 * std::min<uint32_t>(256, 1024 * 16 - (tl & 0x3FF) * 16));
         for (uint32_t i = 0; i + 64 <= bytes; i += 256) contoh = hash_bytes(contoh, src + i, 64);
         if (c.tex && c.tetap >= 16 && contoh == c.contoh && ((frame_no + (addr >> 12)) & 7)) return c.tex;
     }
