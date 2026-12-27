@@ -14,5 +14,8 @@ inline std::string bas_path(const char *nama) { return std::string(BAS_DIR) + "/
 struct Config {
     int resolusi = 2;               // 0 = ikut layar, 1 = 640x528, 2 = 2x, 3 = 3x
     bool profil = false;
+    // cheat: persen dari nilai maksimum per detik, 0 = mati
+    double regen_health = 0, regen_musou = 0, regen_rage = 0;
+    bool unlock_equipment = false, unlock_stage = false, unlock_costume = false, character_max = false, weapon_max = false;
 };
 const Config &config();             // dibaca sekali

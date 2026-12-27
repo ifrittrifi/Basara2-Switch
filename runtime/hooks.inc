@@ -86,3 +86,13 @@ static void pesan_game(const char *jenis, uint32_t fmt, uint32_t lr) {
     host_log("[game] %s lr=0x%08X: %s", jenis, lr, teks.c_str());
 }
 SKIP(8035CBEC, "OSReport", pesan_game("OSReport", c->gpr[3], c->lr))
+// cheat (cheat.inc)
+#include "cheat.inc"
+ASLI(8021F384)
+extern "C" void __wrap_func_8021F384(CpuContext *c) { const uint32_t p = c->gpr[3]; __real_func_8021F384(c); cheat_regen(c, p); }
+ASLI(8002F33C)
+extern "C" void __wrap_func_8002F33C(CpuContext *c) { __real_func_8002F33C(c); cheat_data(); }
+ASLI(80030310)
+extern "C" void __wrap_func_80030310(CpuContext *c) { __real_func_80030310(c); cheat_data(); }
+ASLI(80155C84)
+extern "C" void __wrap_func_80155C84(CpuContext *c) { __real_func_80155C84(c); cheat_data(); }

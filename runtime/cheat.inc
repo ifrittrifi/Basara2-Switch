@@ -1,0 +1,110 @@
+// Cheat dari config.ini. Disertakan dari hooks.inc.
+//
+// Regen: dijalankan setelah 8021F384, fungsi per frame karakter pemain (tidak jalan saat jeda); 60 frame = 1 detik.
+//   karakter: +0x500 nyawa, +0x56C nyawa maks, +0x98C/+0x994 meter basara kini/maks, +0xA09/+0xA0A stok Hero Time kini/maks.
+//   Meter yang penuh diserahkan ke fungsi game (80247824, 8022FE48) agar efek dan aturannya tetap asli.
+// Unlock/max: ditulis ke data save di memori setelah save baru dibuat (8002F33C), save game pertama diimpor (80030310),
+//   atau save dimuat (80155C84). Nilai hanya dinaikkan. Tidak mengubah berkas save sampai pemain menyimpan sendiri.
+extern "C" void func_80247824(CpuContext *);
+extern "C" void func_8022FE48(CpuContext *);
+namespace {
+uint8_t c8(uint32_t a) { return MemoryInline::Read8Slow(a); }
+uint32_t c32(uint32_t a) { return MemoryInline::Read32Slow(a); }
+void t8(uint32_t a, uint8_t v) { MemoryInline::Write8Slow(a, v); }
+void t32(uint32_t a, uint32_t v) { MemoryInline::Write32Slow(a, v); }
+// bit 0x80 = tanda "baru" di menu, dibiarkan
+void naik8(uint32_t a, uint8_t v) { const uint8_t k = c8(a); if ((k & 0x7F) < v) t8(a, (k & 0x80) | v); }
+
+struct Regen { uint32_t aktor; int frame; double nyawa, musou, rage; } g_regen[2];
+
+void cheat_regen(CpuContext *c, uint32_t p) {
+    const Config &s = config();
+    if (s.regen_health <= 0 && s.regen_musou <= 0 && s.regen_rage <= 0) return;
+    const uint32_t ke = c8(p + 2184), bendera = c32(p + 1272);
+    if (ke > 1 || (bendera & 0x000C0000)) return;                          // hanya pemain, bukan karakter komputer (8012C530)
+    Regen &r = g_regen[ke];
+    if (r.aktor != p) r = {p, 0, 0, 0, 0};
+    if (++r.frame < 60) return;
+    r.frame = 0;
+    const int nyawa = int(c32(p + 1280));
+    if (nyawa <= 0 || (bendera & 0x100) || (c32(p + 1948) & 0x20000000) || c8(p + 1261) == 47) return;   // mati (802303B0)
+    if (s.regen_health > 0) {
+        const int maks = int(c32(p + 1388));
+        if (nyawa < maks) {
+            r.nyawa += maks * s.regen_health / 100;
+            const int n = int(r.nyawa); r.nyawa -= n;
+            t32(p + 1280, uint32_t(std::min(maks, nyawa + n)));
+        } else r.nyawa = 0;
+    }
+    // saat jurus basara berjalan game sendiri tidak menambah meternya (8022D4D8)
+    if (s.regen_musou > 0 && !((c32(p + 1940) | c32(p + 1948)) & 0x1000)) {
+        const int kini = int(c32(p + 2444)), maks = int(c32(p + 2452));
+        if (kini < maks || c32(p + 2460) < c32(p + 2456)) {
+            r.musou += maks * s.regen_musou / 100;
+            const int n = int(r.musou); r.musou -= n;
+            if (kini + n < maks) t32(p + 2444, uint32_t(kini + n));
+            else { c->gpr[3] = p; c->gpr[4] = uint32_t(n); func_80247824(c); }
+        } else r.musou = 0;
+    }
+    if (s.regen_rage > 0) {
+        const int kini = c8(p + 2569), maks = c8(p + 2570);
+        if (kini < maks) {
+            r.rage += maks * s.regen_rage / 100;
+            const int n = int(r.rage + 1e-9);
+            if (n > 0) { r.rage -= n; c->gpr[3] = p; c->gpr[4] = uint32_t(std::min(n, maks - kini)); func_8022FE48(c); }
+        } else r.rage = 0;
+    }
+}
+
+constexpr uint32_t kKarakter = 0x80530928, kUkuran = 5512, kUmum = 0x80558F18;   // 80155BE0, 80155C24
+// Level jurus khusus tiap karakter pada level 99, dari tabel level game (80240AD4, aturan 80283A18)
+const uint8_t kJurus[30][8] = {
+    {3, 1, 1, 1, 3, 3, 0, 0},    {3, 1, 3, 1, 1, 3, 1, 0},
+    {3, 1, 3, 3, 3, 3, 3, 0},    {1, 1, 3, 1, 1, 1, 3, 0},
+    {1, 1, 3, 1, 1, 1, 3, 0},    {3, 3, 1, 1, 1, 3, 0, 0},
+    {3, 3, 1, 3, 3, 3, 0, 0},    {1, 3, 1, 1, 3, 3, 3, 0},
+    {1, 1, 1, 1, 1, 3, 3, 0},    {1, 1, 1, 1, 1, 1, 3, 0},
+    {1, 3, 1, 1, 1, 3, 1, 0},    {1, 1, 3, 3, 1, 1, 3, 0},
+    {1, 1, 1, 3, 3, 1, 0, 0},    {3, 1, 1, 1, 1, 1, 0, 0},
+    {3, 3, 3, 3, 3, 3, 3, 0},    {1, 1, 3, 1, 1, 3, 3, 0},
+    {3, 0, 3, 0, 0, 0, 0, 0},    {1, 3, 1, 3, 3, 3, 0, 0},
+    {0, 3, 1, 0, 0, 0, 0, 0},    {1, 3, 1, 1, 3, 3, 1, 0},
+    {3, 3, 0, 0, 0, 0, 0, 0},    {3, 3, 3, 1, 1, 3, 1, 0},
+    {1, 3, 3, 1, 3, 1, 3, 0},    {1, 3, 3, 3, 1, 1, 0, 0},
+    {3, 3, 0, 0, 0, 0, 0, 0},    {3, 3, 1, 3, 1, 3, 1, 0},
+    {3, 1, 3, 1, 3, 1, 0, 0},    {1, 3, 1, 3, 1, 1, 0, 0},
+    {0, 1, 3, 0, 0, 0, 0, 0},    {3, 1, 3, 3, 3, 0, 0, 0},
+};
+void cheat_data() {
+    const Config &s = config();
+    for (uint32_t i = 0; i < 30; i++) {
+        const uint32_t p = kKarakter + i * kUkuran;
+        if (s.character_max) {
+            naik8(p + 12, 99);                                             // level
+            if (c32(p) < 1000000) t32(p, 1000000);                         // EXP untuk level itu
+            for (int j = 0; j < 3; j++) naik8(p + 16 + j, 10);             // peningkatan di toko
+            naik8(p + 29, 3);
+            for (int j = 0; j < 8; j++) naik8(p + 32 + j, kJurus[i][j]);
+            naik8(p + 56, 5);                                              // slot perlengkapan
+        }
+        if (s.unlock_equipment || s.weapon_max) {                          // 8 senjata dan 3 pelindung, level 1-100
+            const uint8_t v = s.weapon_max ? 100 : 1;
+            for (int j = 0; j < 8; j++) naik8(p + 40 + j, v);
+            for (int j = 1; j < 4; j++) naik8(p + 48 + j, v);
+        }
+        if (s.unlock_costume) { naik8(p + 60, 1); naik8(p + 61, 1); }
+    }
+    if (s.unlock_equipment) {
+        for (int i = 0; i < 183; i++) {
+            if (i == 0 || i == 19 || (i >= 32 && i <= 49) || i == 74 || i == 135 || i == 149) continue;   // nomor kosong
+            naik8(kUmum + 56 + i, i >= 50 && i <= 54 ? 100 : 1);           // 50-54 = barang habis pakai
+        }
+        t32(kUmum + 40, 0xFFFFFFFF);                                       // barang dagangan toko
+        t32(kUmum + 44, c32(kUmum + 44) | 0x7F);
+    }
+    if (s.unlock_stage) {                                                  // 80140CD4: stage 0-48 lalu 49-78
+        t32(kUmum, 0xFFFFFFFF); t32(kUmum + 4, 0xFFFFFFFF);
+        t32(kUmum + 328, c32(kUmum + 328) | 0x2407FFFF);
+    }
+}
+}  // namespace
