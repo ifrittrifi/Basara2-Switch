@@ -31,6 +31,7 @@ static void retrace(CpuContext *c) {
 static void layani(CpuContext *c, bool tidur) {
     static int ax_budget = 12;   // frame suara yang boleh mendahului retrace yang sudah terlambat
     alarm_tick(c);
+    gx_bp_antar(c);
     // antar callback disc dan NAND dulu; bila jadwal retrace belum tiba, tidak perlu menunggu
     int delivered = 0;
     while (delivered < 8 && (dvd_deliver(c) || nand_deliver(c))) delivered++;
@@ -43,7 +44,7 @@ static void layani(CpuContext *c, bool tidur) {
     if (now < g_retraceNanti) {
         if (need_audio) { suara_frame(c); return; }
         if (!tidur) return;
-        const uint64_t until = std::min<uint64_t>(g_retraceNanti, now + 2000);
+        const uint64_t until = std::min<uint64_t>(g_retraceNanti, now + (gx_bp_tunggu() ? 250 : 2000));
         usleep(until - now);
         g_perf[PERF_WAIT] += until - now;
         if (until != g_retraceNanti) return;

@@ -64,6 +64,7 @@ template <class T> T rd(uint32_t a) {
         return swap(v);
     }
     if (MemoryInline::IsMmioAddress(a)) {
+        if (a == 0xCC003014u) return static_cast<T>(gx_nomor_baru() << 5);   // PI_FIFO_WPTR (gxsync.inc)
         last_mmio = a;
         if (mmio_reads++ < 200) host_log("[mmio] baca 0x%08X", a);
         return 0;

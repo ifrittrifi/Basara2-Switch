@@ -28,6 +28,9 @@ enum : uint32_t {
     kRetraceQueue = 0x80662B70,
     kFlushFlag = 0x80662B90,
 
+    // grafis
+    kBreakPointCB = 0x80662DBC,
+
     // suara
     kAXSiap = 0x80662C00,
     kAXPB = 0x80662D08,

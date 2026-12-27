@@ -244,6 +244,21 @@ extern "C" void gx_write(const uint8_t *data, uint32_t len) {
     }
 }
 extern "C" void gx_flush(void) { submit(); }
+static uint32_t g_nomor;
+static uint64_t g_kirimNomor[256];
+extern "C" uint32_t gx_nomor_baru(void) {
+    submit();
+    g_nomor = (g_nomor + 1) & 0xFFFFFF;
+    g_kirimNomor[g_nomor & 255] = q_sent;
+    return g_nomor;
+}
+extern "C" uint32_t gx_nomor_kini(void) { return g_nomor; }
+extern "C" int gx_nomor_selesai(uint32_t nomor) {
+    pthread_mutex_lock(&q_lock);
+    const bool ya = q_finished >= g_kirimNomor[nomor & 255];
+    pthread_mutex_unlock(&q_lock);
+    return ya;
+}
 // GXDrawDone: game menunggu di sini lalu memakai ulang matriks dan vertex frame ini, jadi pengurai harus selesai.
 extern "C" void gx_draw_done(void) {
     submit();

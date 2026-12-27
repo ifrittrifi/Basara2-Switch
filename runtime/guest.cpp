@@ -147,6 +147,7 @@ void sim_tumpukan(const char *);
 #include "dvd.inc"
 #include "threads.inc"
 #include "ax.inc"
+#include "gxsync.inc"
 #include "alarm.inc"
 #include "pad.inc"
 #include "vi.inc"

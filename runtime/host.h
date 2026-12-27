@@ -32,6 +32,10 @@ void gx_write(const uint8_t *data, uint32_t len);         /* byte FIFO, urutan b
 /* pengurai berjalan di inti CPU sendiri: gx_flush menyerahkan sisa byte, gx_draw_done menunggu GPU tiruan */
 void gx_flush(void);
 void gx_draw_done(void);
+/* nomor urut pada aliran FIFO: dipakai sebagai alamat ujung FIFO (gxsync.inc) */
+uint32_t gx_nomor_baru(void);
+uint32_t gx_nomor_kini(void);
+int gx_nomor_selesai(uint32_t nomor);                     /* pengurai sudah melewati nomor itu */
 typedef struct {
     uint64_t bytes, draws, vertices, xf_loads, bp_loads, cp_loads, display_lists, frames, errors;
     uint32_t clear_rgba;                                  /* 0xRRGGBBAA dari BP 0x4F/0x50 */
