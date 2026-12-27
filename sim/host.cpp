@@ -40,7 +40,15 @@ static void stack_dump(const char *why) {
     backtrace_symbols_fd(f, n, STDOUT_FILENO);
 }
 void sim_tumpukan(const char *s) { stack_dump(s); }
-extern "C" void host_guest_halt(void) { stack_dump("berhenti"); _exit(0); }
+static void dump_mem() {   // SIM_DIR/mem.bin: MEM1 lalu MEM2, untuk membaca keadaan game
+    const std::string p = bas_path("mem.bin");
+    if (FILE *f = fopen(p.c_str(), "wb")) {
+        fwrite(guest_ptr(0x80000000u, 0x1800000), 1, 0x1800000, f);
+        fwrite(guest_ptr(0x90000000u, 0x4000000), 1, 0x4000000, f);
+        fclose(f);
+    }
+}
+extern "C" void host_guest_halt(void) { stack_dump("berhenti"); fflush(stdout); dump_mem(); _exit(0); }
 
 // ---- suara: pemutar tiruan menghabiskan 32000 sampel per detik; mentahannya ke SIM_SUARA ----
 static uint64_t g_audioIn, g_audioStart, g_audioNyaring;
@@ -168,7 +176,8 @@ static void *skrip_thread(void *path) {
                 pthread_mutex_lock(&g_potretLock); const bool beres = g_potret.empty(); pthread_mutex_unlock(&g_potretLock);
                 if (beres) break;
             }
-        } else if (strstr(b, "quit")) { g_done = 1; break; }
+        } else if (strstr(b, "dump")) { dump_mem(); host_log("[skrip] dump"); }
+        else if (strstr(b, "quit")) { g_done = 1; break; }
     }
     if (f) fclose(f);
     return nullptr;
