@@ -69,7 +69,8 @@ link)
     "$O"/*.o "$LIB" $CHAIN $CHAIN -lstdc++ -lm -o "$OUT/Basara2-Switch.elf"
   "$DEVKITPRO/tools/bin/nacptool" --create "Sengoku Basara 2 Heroes" ifrittrifi 0.0.1 "$OUT/Basara2-Switch.nacp"
   if [ -f "$MINE/runtime/shader_awal.bin" ]; then cp "$MINE/runtime/shader_awal.bin" "$OUT/romfs/"; fi   # shader yang sudah dikenal
-  "$DEVKITPRO/tools/bin/elf2nro" "$OUT/Basara2-Switch.elf" "$OUT/Basara2-Switch.nro" --nacp="$OUT/Basara2-Switch.nacp" --icon="$MINE/icon.jpg" --romfsdir="$OUT/romfs"
+  ICON="$MINE/icon.jpg"; [ -f "$ICON" ] || ICON="$DEVKITPRO/libnx/default_icon.jpg"   # JPEG 256x256
+  "$DEVKITPRO/tools/bin/elf2nro" "$OUT/Basara2-Switch.elf" "$OUT/Basara2-Switch.nro" --nacp="$OUT/Basara2-Switch.nacp" --icon="$ICON" --romfsdir="$OUT/romfs"
   "$NM" -n -C --defined-only "$OUT/Basara2-Switch.elf" | gzip > "$OUT/Basara2-Switch.map.gz"
   ls -lh "$OUT/Basara2-Switch.nro"
   ;;
