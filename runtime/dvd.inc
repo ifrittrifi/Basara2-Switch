@@ -1,5 +1,6 @@
 #ifndef __SWITCH__
 void sim_baca(const char *path, uint32_t at, uint32_t n);   // sim/host.cpp
+void sim_ganti(const char *path, FILE *f, uint64_t at, uint8_t *buf, uint32_t n);
 #endif
 // Pembacaan disc: FST asli (fst.bin) dimuat ke memori guest agar DVDOpen bawaan game bekerja,
 // lalu DVDRead* dilayani dari folder game/ di SD. Disertakan dari guest.cpp.
@@ -71,6 +72,9 @@ static uint32_t dvd_read(uint32_t info, uint32_t dst, uint32_t len, uint32_t off
             const uint32_t want = std::min<uint32_t>(sizeof buf, len - done);
             const size_t got = f ? std::fread(buf, 1, want, f) : 0;
             std::memset(buf + got, 0, want - got);
+#ifndef __SWITCH__
+            if (f) sim_ganti(e.path.c_str(), f, offset + done, buf, want);   // film dan suara yang belum dikirim
+#endif
             if (ram) std::memcpy(ram + done, buf, want);
             else for (uint32_t i = 0; i < want; i++) MemoryInline::Write8Slow(dst + done + i, buf[i]);
             done += want;

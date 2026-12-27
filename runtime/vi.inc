@@ -63,6 +63,21 @@ extern "C" void guest_idle_tick(void) {
     g_dalamSela = false;
 }
 
+// Pemuat berkas game (8002CDD4, 8002D010) berputar sampai CRI selesai, padahal server berkas CRI (804041C8) hanya
+// jalan sekali tiap retrace: tiap berkas, sekecil apa pun, memakan dua frame dan satu inti CPU habis untuk berputar.
+// Server itu dijalankan langsung dari putaran, tanpa interupsi di tengahnya, dan hasil baca disc langsung diantar.
+extern "C" void func_804041C8(CpuContext *);
+static void cri_pompa(CpuContext *c) {
+    if (g_dalamSela) return;
+    g_dalamSela = true;
+    const CpuContext saved = *c;
+    while (dvd_deliver(c)) {}
+    func_804041C8(c);
+    while (dvd_deliver(c)) {}
+    *c = saved;
+    g_dalamSela = false;
+}
+
 // Game tidak selalu menganggur: thread utama berputar menunggu CRI (803EDE34) tanpa pernah tidur, padahal yang
 // ditunggu dikerjakan thread lain yang dibangunkan retrace. Di Wii interupsi menyela kapan saja; di sini saat
 // interupsi dinyalakan lagi (hooks.inc). Seperti penangan interupsi asli, penjadwal ditahan selama callback

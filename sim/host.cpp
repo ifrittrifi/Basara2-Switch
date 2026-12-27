@@ -101,6 +101,34 @@ void sim_baca(const char *path, uint32_t at, uint32_t len) {
     if (kali[std::string(path) + "*"]++ < 5) host_log("[dvd] baca %s offset=0x%X len=0x%X (daftar isi)", path, at, len);
 }
 
+// Film dan suara yang datanya belum ada diganti berkas sejenis yang ada, supaya pemutarnya tetap punya isi yang sah.
+void sim_ganti(const char *path, FILE *f, uint64_t at, uint8_t *buf, uint32_t n) {
+    const auto it = g_arsip.find(path);
+    if (it == g_arsip.end() || !strcmp(path, "/linkData.afs")) return;
+    const Arsip &a = it->second;
+    auto lengkap = [&](size_t i) { for (const auto &r : a.ada) if (r.first <= a.isi[i].first && uint64_t(a.isi[i].first) + a.isi[i].second <= r.second) return true; return false; };
+    for (size_t i = 0; i < a.isi.size(); i++) {
+        const auto [o, z] = a.isi[i];
+        if (!z || at >= uint64_t(o) + z || at + n <= o) continue;
+        static std::map<const Arsip *, std::map<size_t, int>> ingat;
+        auto &g = ingat[&a];
+        if (!g.count(i)) {
+            const std::string akhir = i < a.nama.size() && a.nama[i].find('.') != std::string::npos ? a.nama[i].substr(a.nama[i].find('.'), 3) : "";
+            int p = -1;
+            if (!lengkap(i))
+                for (size_t k = 0; k < a.isi.size() && p < 0; k++)
+                    if (a.isi[k].second && k < a.nama.size() && (!strcmp(path, "/linkDt01.afs") || (!akhir.empty() && a.nama[k].find(akhir) != std::string::npos)) && lengkap(k)) p = int(k);
+            if (p >= 0) host_log("[ganti] %s:%zu %s memakai isi nomor %d", path, i, a.nama[i].c_str(), p);
+            g[i] = p;
+        }
+        if (g[i] < 0) continue;
+        const uint64_t dari = a.isi[g[i]].first, ada = a.isi[g[i]].second;
+        for (uint32_t k = 0; k < n; k++) if (at + k >= o && at + k < uint64_t(o) + z) buf[k] = 0;
+        const uint64_t b = std::max<uint64_t>(o, at), e = std::min<uint64_t>(uint64_t(o) + ada, at + n);
+        if (b < e) (void)!pread(fileno(f), buf + (b - at), e - b, off_t(dari + (b - o)));
+    }
+}
+
 void profil_mulai(); void profil_tulis();   // profil_sim.cpp
 // ---- skrip tombol ----
 static volatile uint32_t g_tombol;

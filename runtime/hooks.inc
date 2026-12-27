@@ -18,6 +18,9 @@ ASLI(80366790)
 SKIP(80366790, "DVDOpen", (host_log("[dvd] open \"%s\"", guest_str(c->gpr[3]).c_str()), __real_func_80366790(c)))
 SKIP(80366C20, "DVDReadAsyncPrio", dvd_read_async(c))
 SKIP(80366D08, "DVDReadPrio", c->gpr[3] = dvd_read(c->gpr[3], c->gpr[4], c->gpr[5], c->gpr[6]))
+// pemeriksaan drive di dalam putaran pemuat berkas: server CRI dijalankan dari sini (vi.inc)
+ASLI(803597D8)
+extern "C" void __wrap_func_803597D8(CpuContext *c) { __real_func_803597D8(c); cri_pompa(c); }
 // CRI berputar menunggu status ini saat membatalkan bacaan (803FF344)
 ASLI(8036AA34)
 extern "C" void __wrap_func_8036AA34(CpuContext *c) { while (dvd_deliver(c)) {} __real_func_8036AA34(c); }   // DVDGetCommandBlockStatus
@@ -40,6 +43,8 @@ SKIP(803817E0, "GXReadDrawSync", c->gpr[3] = gx_token_baca())
 SKIP(8035BBA8, "__OSInitAudioSystem", (void)0)
 SKIP(80372278, "__AI_SRC_INIT", (void)0)
 SKIP(803740CC, "__AXOutInitDSP", (void)0)
+// gema: kiriman aux belum dicampur ax.inc, jadi efek ini hanya mengolah hening (55% CPU thread suara)
+extern "C" void __wrap_func_80376514(CpuContext *) {}   // AXFXReverbHiExpCallback
 extern "C" void __wrap_func_80371F30(CpuContext *c) { g_aiAlamat = c->gpr[3] & 0x3FFFFFFF; g_aiPanjang = c->gpr[4]; }   // AIInitDMA
 // IOS
 SKIP(803A18D4, "IOS_Open", c->gpr[3] = ios_open_path(c->gpr[3]))
