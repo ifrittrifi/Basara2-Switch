@@ -112,7 +112,8 @@ void sim_baca(const char *path, uint32_t at, uint32_t len) {
 // Film dan suara yang datanya belum ada diganti berkas sejenis yang ada, supaya pemutarnya tetap punya isi yang sah.
 void sim_ganti(const char *path, FILE *f, uint64_t at, uint8_t *buf, uint32_t n) {
     const auto it = g_arsip.find(path);
-    if (it == g_arsip.end() || !strcmp(path, "/linkData.afs")) return;
+    if (it == g_arsip.end()) return;
+    const bool data = !strcmp(path, "/linkData.afs");
     const Arsip &a = it->second;
     auto lengkap = [&](size_t i) { for (const auto &r : a.ada) if (r.first <= a.isi[i].first && uint64_t(a.isi[i].first) + a.isi[i].second <= r.second) return true; return false; };
     for (size_t i = 0; i < a.isi.size(); i++) {
@@ -123,7 +124,12 @@ void sim_ganti(const char *path, FILE *f, uint64_t at, uint8_t *buf, uint32_t n)
         if (!g.count(i)) {
             const std::string akhir = i < a.nama.size() && a.nama[i].find('.') != std::string::npos ? a.nama[i].substr(a.nama[i].find('.'), 3) : "";
             int p = -1;
-            if (!lengkap(i))
+            if (data) {   // berkas sejenis terbesar yang muat: cukup untuk mengetahui berkas apa lagi yang diminta sesudahnya
+                auto jenis = [&](const std::string &n) { const size_t t = n.find('.'); return t != std::string::npos ? n.substr(t, 3) : n.substr(0, n.find_first_of("0123456789")); };
+                if (!lengkap(i))
+                    for (size_t k = 0; k < a.isi.size() && k < a.nama.size(); k++)
+                        if (a.isi[k].second && a.isi[k].second <= z && jenis(a.nama[k]) == jenis(a.nama[i]) && (p < 0 || a.isi[k].second > a.isi[p].second) && lengkap(k)) p = int(k);
+            } else if (!lengkap(i))
                 for (size_t k = 0; k < a.isi.size() && p < 0; k++)
                     if (a.isi[k].second && k < a.nama.size() && (!strcmp(path, "/linkDt01.afs") || (!akhir.empty() && a.nama[k].find(akhir) != std::string::npos)) && lengkap(k)) p = int(k);
             if (p >= 0) host_log("[ganti] %s:%zu %s memakai isi nomor %d", path, i, a.nama[i].c_str(), p);
@@ -140,10 +146,11 @@ void sim_ganti(const char *path, FILE *f, uint64_t at, uint8_t *buf, uint32_t n)
 void profil_mulai(); void profil_tulis();   // profil_sim.cpp
 // ---- skrip tombol ----
 static volatile uint32_t g_tombol;
+static volatile float g_stik[2];
 static pthread_mutex_t g_potretLock = PTHREAD_MUTEX_INITIALIZER;
 static std::string g_potret;        // nama berkas yang diminta
 static volatile sig_atomic_t g_done;
-extern "C" void host_pad_get(HostPad *out) { *out = HostPad{}; out->buttons = g_tombol; }
+extern "C" void host_pad_get(HostPad *out) { *out = HostPad{}; out->buttons = g_tombol; out->lx = g_stik[0]; out->ly = g_stik[1]; }
 
 static uint32_t word(uint32_t a) {
     const uint8_t *p = guest_ptr(a, 4);
@@ -168,6 +175,9 @@ static void *skrip_thread(void *path) {
         long a = 0, c = 0;
         if (sscanf(b, " press %99s %ld", w, &a) == 2) ketuk(w, a, 60);
         else if (sscanf(b, " wait %ld", &a) == 1) ms(a);
+        else if (float x, y; sscanf(b, " stik %f %f %ld", &x, &y, &a) == 3) { g_stik[0] = x; g_stik[1] = y; ms(a); g_stik[0] = g_stik[1] = 0; }
+        else if (sscanf(b, " tahan %99s", w) == 1) g_tombol = tombol(w);   // sampai press/tahan berikutnya
+        else if (float x, y; sscanf(b, " arah %f %f", &x, &y) == 2) { g_stik[0] = x; g_stik[1] = y; }
         else if (sscanf(b, " poke %lx %lx", &a, &c) == 2) poke(uint32_t(a), uint32_t(c));
         else if (sscanf(b, " potret %99s", w) == 1) {
             pthread_mutex_lock(&g_potretLock); g_potret = w; pthread_mutex_unlock(&g_potretLock);

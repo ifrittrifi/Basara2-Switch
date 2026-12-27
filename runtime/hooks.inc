@@ -39,6 +39,13 @@ SKIP(80380588, "GXDisableBreakPt", (gx_bp_lepas(), __real_func_80380588(c)))
 ASLI(8038172C)
 SKIP(8038172C, "GXSetDrawSync", (gx_token_tulis(c->gpr[3] & 0xFFFF), __real_func_8038172C(c)))
 SKIP(803817E0, "GXReadDrawSync", c->gpr[3] = gx_token_baca())
+// tulang dan kulit karakter (kulit.inc)
+ASLI(801657C4)
+extern "C" void __wrap_func_801657C4(CpuContext *c) { KULIT("titik", kulit_titik, __real_func_801657C4, c->gpr[5], c->gpr[6] * 12, 4); }
+ASLI(8016574C)
+extern "C" void __wrap_func_8016574C(CpuContext *c) { KULIT("normal", kulit_normal, __real_func_8016574C, c->gpr[5], c->gpr[6] * 6, 2); }
+ASLI(80165844)
+extern "C" void __wrap_func_80165844(CpuContext *c) { KULIT("matriks", kulit_matriks, __real_func_80165844, MemoryInline::Read32Slow(c->gpr[13] - 21856), c->gpr[5] * 48, 4); }
 // suara: chip DSP tidak ada, pencampurannya di ax.inc
 SKIP(8035BBA8, "__OSInitAudioSystem", (void)0)
 SKIP(80372278, "__AI_SRC_INIT", (void)0)

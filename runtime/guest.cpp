@@ -8,7 +8,9 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <cmath>
 #include <deque>
+#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -151,6 +153,7 @@ void sim_tumpukan(const char *);
 #include "alarm.inc"
 #include "pad.inc"
 #include "vi.inc"
+#include "kulit.inc"
 #include "hooks.inc"
 
 extern "C" void guest_run(void) {
