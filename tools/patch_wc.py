@@ -148,4 +148,25 @@ sub(jt, r"(                value = unchecked\(\(uint\)\(hi \+ low\)\);\n        
 lps = Path(sys.argv[1]) / "translator/src/Translator.Core/Lifting/PpcLifter.PairedSingle.cs"
 sub(lps, r"(string Reg\(int idx\) => RegisterOperandName\(ops, idx\);\n)",
     lambda m: m.group(1) + "        if (mnemonic.StartsWith(\"ps_\", StringComparison.Ordinal)) mnemonic = mnemonic.TrimEnd('.');\n")
+# Fungsi yang di-hook (runtime/hooks.inc) diganti saat link lewat --wrap, jadi panggilannya harus tetap panggilan sungguhan.
+# Tanpa ini penerjemah menyalin isi fungsi pendek ke pemanggilnya: GXReadDrawSync membaca register GPU yang tidak ada
+# (game menunggu token selamanya, layar hitam) dan OSRestoreInterrupts tidak pernah menyela thread yang berputar.
+src = Path(sys.argv[1]) / "translator/src"
+kait = sorted(set(re.findall(r"(?:^(?:TRACE|SKIP)\(|__wrap_func_)([0-9A-F]{8})",
+                             (Path(__file__).resolve().parent.parent / "runtime/hooks.inc").read_text(), re.M)))
+if len(kait) < 50:
+    sys.exit(f"patch_wc: hanya {len(kait)} hook terbaca dari hooks.inc")
+(src / "Translator.Core/Analysis/Kait.cs").write_text(
+    "using System.Collections.Generic;\n\nnamespace Translator.Core.Analysis;\n\n"
+    "public static class Kait\n{\n    public static readonly IReadOnlySet<uint> Alamat = new HashSet<uint>\n    {\n        "
+    + ", ".join(f"0x{a}u" for a in kait) + "\n    };\n}\n")
+cli = src / "Translator.Cli/Program.cs"
+sub(cli, r"(    blocked\.UnionWith\(modPatchedAddresses\);\n)", lambda m: m.group(1) + "    blocked.UnionWith(Kait.Alamat);\n")
+sub(cli, r"(eligible = component\.All\(address =>\n)", lambda m: m.group(1) + "                        !Kait.Alamat.Contains(address) &&\n")
+sub(cli, r"(!stateFreeAbiFunctions\.Contains\(address\) && )(?=!modOverridableCallTargets)", lambda m: m.group(1) + "!Kait.Alamat.Contains(address) && ")
+sub(cli, r"(callContractsByIndex\[i\] = residentTranslationExclusions\.Contains\(address\) \|\|\n)",
+    lambda m: m.group(1) + "                                          Kait.Alamat.Contains(address) ||\n")
+# Tabel lompatan besar: menu dan pertempuran memakai switch dengan 2.021 cabang (801084BC), di atas batas 512 bawaan,
+# sehingga cabangnya tidak ikut diterjemahkan dan game berhenti di sana ("target lompatan tidak ada").
+sub(jt, r"upperBound < 0 \|\|\n(\s*)upperBound >= MaxEntryCount\)", lambda m: "upperBound < 0 ||\n" + m.group(1) + "upperBound >= 8192)")
 print("patch_wc: ok")

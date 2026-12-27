@@ -48,6 +48,7 @@ jobs:
             translate-recursive 0x8000403C --project projects/basara2/basara2.yml > "$GITHUB_WORKSPACE/translate.log" 2>&1 \
             || { tail -n 80 "$GITHUB_WORKSPACE/translate.log"; exit 1; }
           tail -n 15 "$GITHUB_WORKSPACE/translate.log"; ls build/basara2/functions | wc -l
+          python3 "$GITHUB_WORKSPACE/mine/tools/periksa_terjemahan.py" build/basara2/functions
 
       - name: Cetak fungsi
         if: ${{ inputs.fungsi != '' }}

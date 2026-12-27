@@ -15,7 +15,11 @@ ASLI(804071A8)
 extern "C" void __wrap_func_804071A8(CpuContext *c) { __real_func_804071A8(c); sela(c); }   // buka kunci CRI
 // disc
 ASLI(80366790)
-SKIP(80366790, "DVDOpen", (host_log("[dvd] open \"%s\"", guest_str(c->gpr[3]).c_str()), __real_func_80366790(c)))
+static void dvd_open_catat(uint32_t nama) {   // game membuka ulang AFS untuk tiap berkas: cukup beberapa yang pertama
+    static int n;
+    if (n++ < 12) host_log("[dvd] open \"%s\"", guest_str(nama).c_str());
+}
+SKIP(80366790, "DVDOpen", (dvd_open_catat(c->gpr[3]), __real_func_80366790(c)))
 SKIP(80366C20, "DVDReadAsyncPrio", dvd_read_async(c))
 SKIP(80366D08, "DVDReadPrio", c->gpr[3] = dvd_read(c->gpr[3], c->gpr[4], c->gpr[5], c->gpr[6]))
 // pemeriksaan drive di dalam putaran pemuat berkas: server CRI dijalankan dari sini (vi.inc)
