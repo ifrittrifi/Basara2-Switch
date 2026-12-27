@@ -65,9 +65,17 @@ def peta(d):
                 if a >= batas or (tutup and a > jauh): break
             fungsi.append(awal)
     f = set(fungsi) | panggil
-    # pointer di data yang menunjuk tepat sesudah penutup dan bukan isi tabel lompat
-    tambah = {v for v in data.values() if v in w and v not in f and v not in dalam
-              and w.get(v - 4, 0) in (0, 0x4E800020, 0x4E800420, 0x4C000064)}
+    # pointer (di data, atau dirakit lis + addi) yang menunjuk tepat sesudah penutup dan bukan isi tabel lompat
+    kode = set()
+    for a, x in w.items():
+        if x >> 26 != 15 or x >> 16 & 31: continue
+        r = x >> 21 & 31
+        for p in range(a + 4, a + 100, 4):
+            y = w.get(p, 0)
+            if y >> 26 == 14 and y >> 16 & 31 == r: kode.add((x & 0xFFFF) * 65536 + ((y & 0xFFFF) ^ 0x8000) - 0x8000)
+            if y >> 26 == 15 and y >> 21 & 31 == r: break
+    def penutup(x): return x in (0, 0x60000000, 0x4E800020, 0x4E800420, 0x4C000064) or x & 0xFC000001 == 0x48000000
+    tambah = {v for v in (*data.values(), *kode) if v in w and w[v] and v not in f and v not in dalam and penutup(w.get(v - 4, 0))}
     return f, tambah, rentang
 
 

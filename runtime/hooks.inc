@@ -8,6 +8,11 @@ ASLI(80362E88)
 SKIP(80362E88, "OSCreateThread", (thread_forget(c->gpr[3]), __real_func_80362E88(c)))
 extern "C" void __wrap_func_8035C620(CpuContext *c) { thread_save_context(c); }
 extern "C" void __wrap_func_8035C6A0(CpuContext *c) { thread_load_context(c); }
+// tempat menyela thread yang berputar tanpa tidur (vi.inc)
+ASLI(8035FF64)
+extern "C" void __wrap_func_8035FF64(CpuContext *c) { __real_func_8035FF64(c); sela(c); }   // OSRestoreInterrupts
+ASLI(804071A8)
+extern "C" void __wrap_func_804071A8(CpuContext *c) { __real_func_804071A8(c); sela(c); }   // buka kunci CRI
 // disc
 ASLI(80366790)
 SKIP(80366790, "DVDOpen", (host_log("[dvd] open \"%s\"", guest_str(c->gpr[3]).c_str()), __real_func_80366790(c)))
@@ -44,6 +49,7 @@ SKIP(803A1E64, "IOS_Write", ios_rw(c, false, true))
 SKIP(803A1F6C, "IOS_SeekAsync", ios_seek_async(c))
 // Wii Remote: Bluetooth tidak ada, Classic Controller selalu terpasang di kanal 1 (pad.inc)
 SKIP(803AADF0, "WUD_tunggu_bluetooth", c->gpr[3] = 0)
+SKIP(803D827C, "WPADGetStatus", c->gpr[3] = 3)   // WPAD_STATE_SETUP; KPADInit (803EA650) menunggunya
 SKIP(803D94FC, "WPADProbe", wpad_probe(c))
 SKIP(803E9EF0, "KPADRead", kpad_read(c))
 SKIP(803D9A2C, "WPADControlMotor", (void)0)

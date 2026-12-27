@@ -339,6 +339,11 @@ bool sama_keadaan(const GxPerintah &a, const GxPerintah &b) {
     return true;
 }
 
+}
+#ifndef __SWITCH__
+bool g_simTanpaDual;    // driver Vulkan simulasi tidak punya dual source: alfa asli yang disimpan (sim/layar.cpp)
+#endif
+namespace {
 uint32_t bentuk_prim(uint32_t prim) { return prim >= 7 ? 2 : prim >= 5 ? 1 : 0; }
 
 // Pastikan perintah terakhir cocok dengan keadaan sekarang dan masih muat `count` vertex; bila tidak, mulai yang baru.
@@ -357,7 +362,11 @@ void siap_gambar(uint32_t bentuk, uint32_t count, const Plan &pl) {
     g_kini.jenis = GX_GAMBAR;
     susun_ikatan(g_kini, p);
     susun_gunting(g_kini.gunting);
-    if ((bpreg[0x42] >> 8 & 1) && (p.campur >> 9 & 1)) {
+    bool alfa_tetap = (bpreg[0x42] >> 8 & 1) && (p.campur >> 9 & 1);
+#ifndef __SWITCH__
+    if (g_simTanpaDual && (p.campur & 1)) alfa_tetap = false;
+#endif
+    if (alfa_tetap) {
         // alfa yang disimpan konstanta; bila campurannya memakai alfa asli, alfa itu dikirim lewat keluaran kedua
         const uint32_t s = p.campur >> 1 & 7, t = p.campur >> 4 & 7;
         const bool asli = (p.campur & 1) && !(p.campur >> 7 & 1) && ((s & 6) == 4 || (t & 6) == 4);

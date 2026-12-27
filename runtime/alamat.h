@@ -11,6 +11,8 @@ enum : uint32_t {
 
     // penjadwal
     kRunQueueBits = 0x80662988,
+    kRunQueueHint = 0x80662984,
+    kReschedule = 0x80662980,
     kPemanggilSaveContext = 0x80362D48,   // alamat kembali OSSaveContext di dalam SelectThread (80362C48)
     kOSWakeupThread = 0x80363A08,
 

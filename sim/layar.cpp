@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string>
 
+extern bool g_simTanpaDual;    // gx_draw.inc
 namespace {
 VkDevice dev;
 VkQueue antre;
@@ -38,7 +39,9 @@ bool layar_init(int skala) {
     vkEnumeratePhysicalDevices(inst, &n, &pd);
     if (!pd) { host_log("[layar] tidak ada GPU"); return false; }
     float pr = 1; VkDeviceQueueCreateInfo qi{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO}; qi.queueCount = 1; qi.pQueuePriorities = &pr;
-    VkPhysicalDeviceFeatures fitur{}; fitur.textureCompressionBC = fitur.dualSrcBlend = VK_TRUE;
+    I(vkGetPhysicalDeviceFeatures)
+    VkPhysicalDeviceFeatures fitur{}, punya{}; vkGetPhysicalDeviceFeatures(pd, &punya);
+    fitur.textureCompressionBC = VK_TRUE; fitur.dualSrcBlend = punya.dualSrcBlend; g_simTanpaDual = !punya.dualSrcBlend;
     VkDeviceCreateInfo dc{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO}; dc.queueCreateInfoCount = 1; dc.pQueueCreateInfos = &qi; dc.pEnabledFeatures = &fitur;
     CHECK(vkCreateDevice(pd, &dc, nullptr, &dev));
 #define L(n) n##_ = (PFN_##n)vkGetDeviceProcAddr(dev, #n);
