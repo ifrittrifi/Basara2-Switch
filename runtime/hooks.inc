@@ -93,7 +93,7 @@ SKIP(8035CBEC, "OSReport", pesan_game("OSReport", c->gpr[3], c->lr))
 // cheat (cheat.inc)
 #include "cheat.inc"
 ASLI(8021F384)
-extern "C" void __wrap_func_8021F384(CpuContext *c) { const uint32_t p = c->gpr[3]; __real_func_8021F384(c); cheat_regen(c, p); }
+extern "C" void __wrap_func_8021F384(CpuContext *c) { const uint32_t p = c->gpr[3]; __real_func_8021F384(c); cheat_pemain(p); cheat_regen(c, p); }
 ASLI(8002F33C)
 extern "C" void __wrap_func_8002F33C(CpuContext *c) { __real_func_8002F33C(c); cheat_data(); }
 ASLI(80030310)
@@ -106,6 +106,13 @@ ASLI(80155370)
 extern "C" void __wrap_func_80155370(CpuContext *c) { __real_func_80155370(c); if (g_aiJenderal && (c->gpr[3] & 0xFF) < 2) c->gpr[3] = 2; }
 ASLI(8011AF34)
 extern "C" void __wrap_func_8011AF34(CpuContext *c) { const uint32_t p = c->gpr[4]; __real_func_8011AF34(c); cheat_prajurit(p); }
+ASLI(80130758)
+extern "C" void __wrap_func_80130758(CpuContext *c) { if (mengejar(c->gpr[3])) c->gpr[3] = 0; else __real_func_80130758(c); }
+ASLI(801762C4)
+extern "C" void __wrap_func_801762C4(CpuContext *c) {
+    const uint32_t p = c->gpr[3] - 1488;
+    if (c->gpr[4] == p + 1456 && mengejar(p)) c->gpr[3] = 0; else __real_func_801762C4(c);
+}
 ASLI(8024F05C)
 extern "C" void __wrap_func_8024F05C(CpuContext *c) { const AiJenderal ai(c->gpr[3]); cheat_jenderal(c->gpr[3]); __real_func_8024F05C(c); }
 ASLI(8024E91C)

@@ -110,6 +110,7 @@ void cheat_data() {
 }
 
 // ---- Musuh agresif ----
+uint32_t g_detak;                              // naik tiap frame permainan (8010CDC8)
 // 8010CDC8 menghitung tiap frame seberapa berani prajurit musuh menyerang (di game asli naik sendiri bila pemain lama bertahan):
 //   8051B9BE tambahan peluang mendekat (dari 10), 8051B9C4 sudut serang di sekitar pemain (radian),
 //   8051BE25 tambahan jatah penyerang serentak, 8051BE2E jeda antarserangan (frame).
@@ -117,6 +118,7 @@ void cheat_data() {
 // Mode extreme memakai jarak milik game sendiri, dari tabel tiap jenis prajurit (+0x620, dipasang 800EA3B8):
 //   +16 jarak menyerang (15-300), +20 jarak kejar (150-500; di luar itu prajurit berhenti mengepung).
 void cheat_agresif() {
+    g_detak++;
     if (!config().aggressive_enemy) return;
     if (c8(0x8051B9BE) < 16) t8(0x8051B9BE, 16);
     t8(0x8051BE25, uint8_t(std::min(c8(0x8051BE25) + 6, 40)));
@@ -124,16 +126,35 @@ void cheat_agresif() {
     if (c8(0x8051BE2E) > jeda) t8(0x8051BE2E, jeda);
     if (MemoryInline::ReadFloat32Slow(0x8051B9C4) < 3.1415927f) MemoryInline::WriteFloat32Slow(0x8051B9C4, 3.1415927f);
 }
-// Prajurit musuh di dalam jarak kejar: selalu dapat giliran maju (+0x644 bit 1), berhenti di jarak menyerang (+0x624), dan
-// jeda 2-5 detik sesudah menyerang (+0x518, dikurangi tiap frame di 8012C934) menjadi 1 detik, dihitung sejak serangannya selesai. Larangan menyerang bersamaan (8051BE2F, dinyalakan 800EA28C selama ada
-// satu prajurit yang sedang menyerang) dibuka. Syarat "sudah melihat pemain" (+0x77C bit 0) tetap milik game.
-void cheat_prajurit(uint32_t p) {
-    if (config().aggressive_enemy != 2 || (c8(p + 1288) & 1)) return;       // 1 dan 3 = pihak pemain
+// Mode extreme: prajurit musuh yang pemainnya sudah di dalam jarak kejar. Syarat "sudah melihat pemain" (+0x77C bit 0) tetap
+// milik game; yang sedang diperintah misi menuju atau menjaga satu tempat (+0x77C bit 16) dibiarkan.
+struct Pemain { uint32_t aktor, detak; } g_pemain[2];
+bool mengejar(uint32_t p) {
+    if (config().aggressive_enemy != 2 || (c8(p + 1288) & 1)) return false;   // 1 dan 3 = pihak pemain
     const uint32_t tabel = c32(p + 1568);
-    if (!tabel || !(c32(p + 472) & 4) || !(c32(p + 1916) & 1)) return;
-    if (!(MemoryInline::ReadFloat32Slow(p + 1548) < MemoryInline::ReadFloat32Slow(tabel + 20))) return;
-    t8(p + 1605, c8(p + 1605) | 2);
-    t32(p + 1572, c32(tabel + 16));
+    if (!tabel || !(c32(p + 472) & 4) || (c32(p + 1916) & 0x10001) != 1) return false;
+    const float jarak = MemoryInline::ReadFloat32Slow(tabel + 20);
+    for (const Pemain &o : g_pemain) {
+        if (!o.aktor || g_detak - o.detak > 3) continue;
+        const float x = MemoryInline::ReadFloat32Slow(p + 4) - MemoryInline::ReadFloat32Slow(o.aktor + 4);
+        const float z = MemoryInline::ReadFloat32Slow(p + 12) - MemoryInline::ReadFloat32Slow(o.aktor + 12);
+        if (x * x + z * z < jarak * jarak) return true;
+    }
+    return false;
+}
+void cheat_pemain(uint32_t p) {
+    const uint32_t ke = c8(p + 2184);
+    if (ke < 2 && !(c32(p + 1272) & 0x000C0000)) g_pemain[ke] = {p, g_detak};   // bukan karakter komputer (8012C530)
+}
+// Pembatas milik game yang dibuka untuk mereka:
+//   +0x644 bit 1 giliran maju (jatah 8051BE25), bit 3 hanya 8 prajurit pertama yang mengutamakan pemain (8011B010)
+//   8051BE2F larangan menyerang selama satu prajurit lain sedang menyerang (800EA28C)
+//   80130758 anggota regu menunggu pemimpinnya bergerak dulu, 801762C4 menunggu teman yang berdiri di depannya
+// Jeda 2-5 detik sesudah menyerang (+0x518, dikurangi tiap frame di 8012C934) menjadi 1 detik sejak serangannya selesai.
+void cheat_prajurit(uint32_t p) {
+    if (!mengejar(p)) return;
+    t8(p + 1605, c8(p + 1605) | 10);
+    t32(p + 1572, c32(c32(p + 1568) + 16));
     const int jeda = int16_t(c8(p + 1304) << 8 | c8(p + 1305));
     if (jeda > 60 || (c32(p + 1920) & 16)) { t8(p + 1304, 0); t8(p + 1305, 60); }   // +0x780 bit 4 = sedang menyerang
     t8(0x8051BE2F, 0);

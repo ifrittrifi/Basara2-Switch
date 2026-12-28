@@ -26,5 +26,5 @@ Diatur di `config.ini` bagian `[cheat]` (dibuat otomatis saat pertama dijalankan
 - `aggressive_enemy`: nyawa dan damage musuh tidak berubah.
   - `false`: mati.
   - `aggressive`: prajurit musuh lebih banyak dan lebih sering menyerang, bos memakai AI tingkat Ultimate.
-  - `extreme`: seperti `aggressive`, dan begitu pemain masuk jarak kejar musuh, musuh langsung maju menyerang tanpa menunggu giliran, dengan jeda 1 detik.
+  - `extreme`: seperti `aggressive`, dan begitu pemain masuk jarak kejar musuh, musuh langsung maju menyerang tanpa batas jumlah pengejar maupun penyerang, dengan jeda 1 detik.
 - `gold`: nominal 1 - 9999999, dipasang tiap game dibuka atau save dimuat; `false` = mati.
