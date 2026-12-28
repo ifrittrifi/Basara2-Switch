@@ -18,7 +18,6 @@ void guest_status(void);                                  /* tulis posisi terakh
 /* pengukur waktu (mikrodetik, akumulasi): siapkan vertex/tekstur, rekam perintah GPU, baca disc, menunggu retrace */
 enum { PERF_DRAW, PERF_SHOW, PERF_DISC, PERF_WAIT, PERF_AUDIO, PERF_GXWAIT, PERF_GPU, PERF_N };
 extern uint64_t g_perf[PERF_N];
-extern float g_skala_terendah;                 // skala gambar terendah sejak laporan terakhir (gpu.cpp)
 uint64_t host_us(void);
 
 /* keluaran suara: stereo 16-bit 32 kHz */
