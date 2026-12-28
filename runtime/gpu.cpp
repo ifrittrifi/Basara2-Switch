@@ -26,6 +26,7 @@
     X(vkCreatePipelineCache) X(vkGetPipelineCacheData) X(vkDestroyShaderModule) \
     X(vkCreateQueryPool) X(vkCmdResetQueryPool) X(vkCmdWriteTimestamp) X(vkGetQueryPoolResults)
 
+uint32_t g_gpuPuncak;
 namespace {
 #define DECL(n) PFN_##n n##_;
 FUNCS(DECL)
@@ -74,7 +75,12 @@ std::unordered_map<KunciSet, VkDescriptorSet, SidikSet> set_tersimpan;
 struct KolamSet { VkDescriptorPool pool; uint64_t sejak; };
 std::vector<KolamSet> kolam_lama;           // menunggu GPU selesai, lalu dipakai lagi
 VkDescriptorPool kolam_kini;
-Salinan layar{};                            // XFB terakhir
+Salinan layar{};                            // XFB terakhir; hanya bila EFB digambari lagi sesudah disalin
+// Biasanya frame berakhir dengan salinan ke XFB lalu EFB dihapus. EFB-nya langsung diskalakan ke layar tanpa salinan antara,
+// dan penghapusannya ditunda ke awal frame berikutnya supaya gambarnya bisa ditampilkan ulang.
+VkOffset3D langsung[2];                     // bagian EFB yang tampil
+bool dari_efb;
+std::vector<GxPerintah> tunda;
 struct Sampah { Image img; VkFramebuffer fb; uint64_t sejak; };
 std::vector<Sampah> sampah;                 // dibuang setelah GPU pasti selesai memakainya
 struct Slot { Buffer vertex, indeks, reg, staging; } slots[GPU_SLOTS];
@@ -162,11 +168,16 @@ bool make_pass(VkRenderPass &out, bool efb, VkImageLayout awal, VkImageLayout ak
     VkSubpassDescription sub{};
     sub.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
     sub.colorAttachmentCount = 1; sub.pColorAttachments = &c; sub.pDepthStencilAttachment = efb ? &d : nullptr;
+    // Akhir pass membuat tulisannya terlihat oleh shader, blit, dan pass berikutnya; awal pass cukup menunggu pembacaan lama
+    // selesai. Menunggu semua tahap di kedua sisi membuat GPU kosong dan cache-nya dibuang dua kali tiap salinan.
+    const VkPipelineStageFlags lukis = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+        (efb ? VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT : 0);
+    const VkAccessFlags tulis = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | (efb ? VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT : 0);
+    const VkAccessFlags baca = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | (efb ? VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT : 0);
+    const VkPipelineStageFlags pembaca = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
     VkSubpassDependency dep[2] = {
-        {VK_SUBPASS_EXTERNAL, 0, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT,
-         VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, 0},
-        {0, VK_SUBPASS_EXTERNAL, VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-         VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, 0}};
+        {VK_SUBPASS_EXTERNAL, 0, pembaca, lukis, 0, tulis | baca, 0},
+        {0, VK_SUBPASS_EXTERNAL, lukis, pembaca | lukis, tulis, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT | tulis | baca, 0}};
     VkRenderPassCreateInfo ci{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
     ci.attachmentCount = efb ? 2 : 1; ci.pAttachments = at; ci.subpassCount = 1; ci.pSubpasses = &sub;
     ci.dependencyCount = 2; ci.pDependencies = dep;
@@ -480,7 +491,15 @@ bool draw(VkCommandBuffer cmd, unsigned slot, const GxFrame &f) {
         lalu = nullptr;
     };
     auto tutup = [&] { if (dalam_pass) vkCmdEndRenderPass_(cmd); dalam_pass = false; };
-    for (const GxPerintah &p : f.perintah) {
+    size_t akhir = f.perintah.size();
+    while (akhir && f.perintah[akhir - 1].jenis == GX_HAPUS) akhir--;
+    const bool ekor = akhir && f.perintah[akhir - 1].jenis == GX_TAMPIL;     // tampil, lalu paling banyak penghapusan
+    static std::vector<const GxPerintah *> urut;
+    urut.clear();
+    for (const GxPerintah &p : tunda) urut.push_back(&p);
+    for (size_t i = 0; i < (ekor ? akhir - 1 : f.perintah.size()); i++) urut.push_back(&f.perintah[i]);
+    for (const GxPerintah *pp : urut) {
+        const GxPerintah &p = *pp;
         if (p.jenis == GX_SALIN) {
             tutup();
             if (!salin(cmd, slot, salinan[p.kunci], false, p, p.w * skala, p.h * skala)) return false;
@@ -490,6 +509,7 @@ bool draw(VkCommandBuffer cmd, unsigned slot, const GxFrame &f) {
             tutup();
             if (!salin(cmd, slot, layar, true, p, p.asal[2] * skala, p.asal[3] * skala)) return false;
             have_image = true;
+            dari_efb = false;
             continue;
         }
         buka();
@@ -556,6 +576,14 @@ bool draw(VkCommandBuffer cmd, unsigned slot, const GxFrame &f) {
         lalu = &p;
     }
     tutup();
+    tunda.clear();
+    if (ekor) {
+        tunda.assign(f.perintah.begin() + akhir, f.perintah.end());
+        const int16_t *a = f.perintah[akhir - 1].asal;
+        langsung[0] = {a[0] * skala, a[1] * skala, 0};
+        langsung[1] = {std::min(a[0] + a[2], int(GX_WIDTH)) * skala, std::min(a[1] + a[3], int(GX_HEIGHT)) * skala, 1};
+        have_image = dari_efb = true;
+    }
     for (auto it = salinan.begin(); it != salinan.end();) {
         if (tick - it->second.used > 1800) { if (it->second.img.image) buang(it->second.img, it->second.fb); it = salinan.erase(it); }
         else ++it;
@@ -576,7 +604,8 @@ bool gpu_init(const GpuDevice &d, int n, const char *folder_shader) {
     reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties>(d.gipa(d.instance, "vkGetPhysicalDeviceMemoryProperties"))(d.physical, &mem_props);
     const int W = GX_WIDTH * skala, H = GX_HEIGHT * skala;
     if (!make_image(color, W, H, 1, VK_FORMAT_R8G8B8A8_UNORM,
-                    VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT) ||
+                    VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                    VK_IMAGE_ASPECT_COLOR_BIT) ||
         !make_image(depth, W, H, 1, VK_FORMAT_D32_SFLOAT,
                     VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_DEPTH_BIT) ||
         !make_pass(pass_efb, true, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) ||
@@ -660,7 +689,13 @@ std::vector<GxPipe> baca_daftar(const std::string &path) {
     if (FILE *f = fopen(path.c_str(), "rb")) {
         GxPipe p;
         if (fread(kepala, 4, 2, f) == 2 && kepala[0] == kTanda && kepala[1] == sizeof(GxPipe))
-            while (v.size() < 4096 && fread(&p, sizeof p, 1, f) == 1) v.push_back(p);
+            while (v.size() < 4096 && fread(&p, sizeof p, 1, f) == 1) {
+                // daftar versi lama: matriks kedua yang menunjuk GX_PTIDENTITY sekarang tidak ikut di kunci (post_identitas)
+                bool sama = p.spek[22];
+                for (uint32_t i = 0; i < p.spek[5] && i < 8; i++) sama = sama && p.spek[14 + i] == 61;
+                if (sama) { p.spek[22] = 0; for (uint32_t i = 0; i < 8; i++) p.spek[14 + i] = 0; }
+                v.push_back(p);
+            }
         fclose(f);
     }
     return v;
@@ -719,7 +754,11 @@ bool gpu_record(VkCommandBuffer cmd, unsigned slot, VkImage target, VkExtent2D e
         if (waktu_ada[slot]) {
             uint64_t t[2];
             if (vkGetQueryPoolResults_(gd.device, waktu, 2 * slot, 2, sizeof t, t, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS && t[1] > t[0])
-                g_perf[PERF_GPU] += uint64_t(double(t[1] - t[0]) * ns_per_tik / 1000.0);
+            {
+                const uint64_t us = uint64_t(double(t[1] - t[0]) * ns_per_tik / 1000.0);
+                g_perf[PERF_GPU] += us;
+                g_gpuPuncak = std::max(g_gpuPuncak, uint32_t(us));
+            }
         }
         waktu_ada[slot] = true;
         vkCmdResetQueryPool_(cmd, waktu, 2 * slot, 2);
@@ -730,8 +769,20 @@ bool gpu_record(VkCommandBuffer cmd, unsigned slot, VkImage target, VkExtent2D e
     if (!have_image) return false;
     VkImageBlit b{};
     b.srcSubresource = b.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    b.srcOffsets[1] = {layar.w, layar.h, 1};
+    if (dari_efb) { b.srcOffsets[0] = langsung[0]; b.srcOffsets[1] = langsung[1]; }
+    else b.srcOffsets[1] = {layar.w, layar.h, 1};
     b.dstOffsets[1] = {int32_t(ext.width), int32_t(ext.height), 1};
-    vkCmdBlitImage_(cmd, layar.img.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b, VK_FILTER_LINEAR);
+    auto alih = [&](VkImageLayout dari, VkImageLayout ke, VkPipelineStageFlags sebelum, VkPipelineStageFlags sesudah, VkAccessFlags akses) {
+        VkImageMemoryBarrier m{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        m.dstAccessMask = akses; m.oldLayout = dari; m.newLayout = ke;
+        m.srcQueueFamilyIndex = m.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        m.image = color.image; m.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        vkCmdPipelineBarrier_(cmd, sebelum, sesudah, 0, 0, nullptr, 0, nullptr, 1, &m);
+    };
+    if (dari_efb) alih(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                       VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+    vkCmdBlitImage_(cmd, dari_efb ? color.image : layar.img.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b, VK_FILTER_LINEAR);
+    if (dari_efb) alih(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                       VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
     return true;
 }

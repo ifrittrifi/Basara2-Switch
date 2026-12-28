@@ -16,6 +16,7 @@ void guest_jejak(void);
 void guest_status(void);                                  /* tulis posisi terakhir ke log */
 
 /* pengukur waktu (mikrodetik, akumulasi): siapkan vertex/tekstur, rekam perintah GPU, baca disc, menunggu retrace */
+extern uint32_t g_gpuPuncak;                   // waktu GPU terlama satu frame sejak laporan terakhir, mikrodetik (gpu.cpp)
 enum { PERF_DRAW, PERF_SHOW, PERF_DISC, PERF_WAIT, PERF_AUDIO, PERF_GXWAIT, PERF_GPU, PERF_N };
 extern uint64_t g_perf[PERF_N];
 uint64_t host_us(void);

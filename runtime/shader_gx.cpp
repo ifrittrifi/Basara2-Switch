@@ -501,10 +501,13 @@ std::vector<uint32_t> shader_fragment(const GxPipe &p) {
     if (hasil != 1) {
         uint32_t lolos = 0;
         if (hasil < 0) {
-            const V a8 = bulat(alfa);
+            const V a5 = r.tambah(r.kali(alfa, r.k(255)), r.k(0.5f)), a8 = o0 == 2 || o0 == 5 || o1 == 2 || o1 == 5 ? r.luar(Floor, a5) : a5;
             auto uji = [&](uint32_t o, size_t ref) {
                 static const uint32_t kod[8] = {0, FOrdLess, FOrdEqual, FOrdLessEqual, FOrdGreater, FOrdNotEqual, FOrdGreaterEqual, 0};
                 if (!kod[o]) return r.banding(o ? FOrdEqual : FOrdNotEqual, r.k(0), r.k(0));
+                // acuannya bilangan bulat, jadi pembulatan ke bawah hanya perlu untuk sama / tidak sama
+                if (o == 1 || o == 6) return r.banding(kod[o], a5, r.isi(ref, 1));
+                if (o == 3 || o == 4) return r.banding(o == 3 ? FOrdLess : FOrdGreaterEqual, a5, r.tambah(r.isi(ref, 1), r.k(1)));
                 return r.banding(kod[o], a8, r.isi(ref, 1));
             };
             if (gab == 0 && t0 == 1) lolos = uji(o1, TV(lain) + 4);

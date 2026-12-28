@@ -236,7 +236,8 @@ int main(int, char **) {
                 diambil = tick + 1;
             }
             if (tick % 300 == 0 && tick <= 36000) {
-                host_log("[irama] 1x=%u 2x=%u 3x=%u 4x+=%u", irama[0], irama[1], irama[2], irama[3]);
+                host_log("[irama] 1x=%u 2x=%u 3x=%u 4x+=%u gpu puncak=%.1f ms", irama[0], irama[1], irama[2], irama[3], g_gpuPuncak / 1000.0);
+                g_gpuPuncak = 0;
                 irama[0] = irama[1] = irama[2] = irama[3] = 0;
             }
             const uint64_t t0 = host_us();

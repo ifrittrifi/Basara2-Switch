@@ -18,7 +18,10 @@ void xf_write(uint32_t a, uint32_t v) {
     if (a >= 0x1060 || xf[a] == v) return;
     xf[a] = v;
     ubah_xf = true;
-    if (a < 0x1000) kotor_xf |= 1u << (a >> 8);
+    if (a < 0x1000) {
+        kotor_xf |= 1u << (a >> 8);
+        if (a >> 8 == 5) ubah_xfreg = true;         // matriks kedua koordinat tekstur ikut menentukan shader (post_identitas)
+    }
     else { kotor_xf |= 1u << 31; ubah_xfreg = true; }
 }
 void xf_indexed(int array, uint32_t cmd) {
@@ -291,6 +294,18 @@ void tulis_vertex(const Plan &pl, const uint8_t *src, uint32_t count, uint32_t v
 // ---------------- keadaan gambar ----------------
 uint32_t &spek_f(GxPipe &p, int nomor) { return p.spek[GX_SPEK_VERT + nomor - 32]; }
 
+// Matriks kedua koordinat tekstur (0x500) hampir selalu identitas (GX_PTIDENTITY). Shadernya lalu tidak memerlukannya, dan
+// tiap piksel tidak perlu membagi koordinat dengan z yang selalu 1.
+bool post_identitas(uint32_t ntex) {
+    for (uint32_t i = 0; i < ntex; i++) {
+        const uint32_t r = xf[0x1050 + i];
+        if (r & 256) return false;                  // koordinat dinormalkan dulu
+        for (uint32_t b = 0; b < 3; b++)
+            for (uint32_t k = 0; k < 4; k++)
+                if (xff(0x500 + ((r + b) & 63) * 4 + k) != float(b == k)) return false;
+    }
+    return true;
+}
 void susun_pipa(GxPipe &p, uint32_t vfmt, uint32_t stride) {
     memset(&p, 0, sizeof p);
     const uint32_t gm = bpreg[0], nkanal = std::min(xf[0x1009] & 3, 2u), ntex = std::min(xf[0x103F] & 15, 8u);
@@ -300,7 +315,7 @@ void susun_pipa(GxPipe &p, uint32_t vfmt, uint32_t stride) {
     }
     p.spek[4] = nkanal;
     p.spek[5] = ntex;
-    const bool dual = xf[0x1012] & 1;
+    const bool dual = (xf[0x1012] & 1) && !post_identitas(ntex);
     for (uint32_t i = 0; i < ntex; i++) {
         p.spek[6 + i] = xf[0x1040 + i] & 0xFF6;
         if (dual) p.spek[14 + i] = xf[0x1050 + i] & 0x13F;
