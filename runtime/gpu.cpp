@@ -12,6 +12,7 @@
 #include <string.h>
 #include <string>
 #include <math.h>
+#include "skala.h"
 #include <unordered_map>
 #include <sys/stat.h>
 
@@ -79,7 +80,8 @@ VkDescriptorPool kolam_kini;
 // Skala gambar saat ini. Turun sementara bila GPU tidak sanggup (jurus dengan efek memenuhi layar), lalu naik lagi.
 float skala_kini = 2;
 bool bersih_akhir;                          // frame lalu berakhir dengan EFB dihapus: skala boleh berganti
-int tenang;
+AturSkala atur;                             // skala.h
+float skala_slot[GPU_SLOTS];                // skala saat slot itu digambar; 0 = hanya mengulang gambar lama
 Salinan layar{};                            // XFB terakhir
 struct Sampah { Image img; VkFramebuffer fb; uint64_t sejak; };
 std::vector<Sampah> sampah;                 // dibuang setelah GPU pasti selesai memakainya
@@ -579,7 +581,7 @@ bool draw(VkCommandBuffer cmd, unsigned slot, const GxFrame &f) {
 bool gpu_init(const GpuDevice &d, int n, const char *folder_shader) {
     gd = d;
     skala = n < 1 ? 1 : n > 3 ? 3 : n;
-    skala_kini = float(skala);
+    skala_kini = atur.maks = atur.kini = float(skala);
     folder = folder_shader ? folder_shader : "";
     bool ok = true;
 #define LOAD(fn) if (!(fn##_ = reinterpret_cast<PFN_##fn>(d.gdpa(d.device, #fn)))) { host_log("[gpu] tidak ada %s", #fn); ok = false; }
@@ -643,6 +645,10 @@ bool gpu_init(const GpuDevice &d, int n, const char *folder_shader) {
     VkPhysicalDeviceProperties sifat;
     reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(d.gipa(d.instance, "vkGetPhysicalDeviceProperties"))(d.physical, &sifat);
     ns_per_tik = sifat.limits.timestampComputeAndGraphics ? sifat.limits.timestampPeriod : 0;
+#ifdef __SWITCH__
+    // Penghitung waktu GPU Tegra X1 berdetak 614,4 MHz (625/384 ns per tik), tetapi NVK melaporkan 1 ns per tik
+    if (ns_per_tik == 1.0f) ns_per_tik = 625.0f / 384.0f;
+#endif
     VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
     qi.queryType = VK_QUERY_TYPE_TIMESTAMP; qi.queryCount = 2 * GPU_SLOTS;
     if (ns_per_tik > 0 && vkCreateQueryPool_(d.device, &qi, nullptr, &waktu) != VK_SUCCESS) waktu = VK_NULL_HANDLE;
@@ -720,33 +726,31 @@ void gpu_simpan_shader() {
     dicatat = true;
 }
 
-// Lama kerja GPU satu frame -> skala frame berikutnya. Hasil ukur tiba GPU_SLOTS frame kemudian, jadi tiap perubahan ditunggu dulu.
-static void atur_skala(uint64_t us) {
-    g_perf[PERF_GPU] += us;
-    if (tenang > 0) tenang--;
-    if (!bersih_akhir || skala <= 1) return;
-    static uint64_t ringan;
-    ringan = us < 11000 ? ringan + 1 : 0;
-    float baru = skala_kini;
-    if (us > 14500 && tenang <= 0) { baru = std::max(1.0f, skala_kini * sqrtf(12500.0f / float(us))); tenang = GPU_SLOTS + 2; }
-    else if (ringan >= 45 && tenang <= 0) { baru = std::min(float(skala), skala_kini + 0.125f); tenang = GPU_SLOTS + 2; }
-    g_skala_terendah = std::min(g_skala_terendah, baru);
-    skala_kini = baru;
-}
 bool gpu_record(VkCommandBuffer cmd, unsigned slot, VkImage target, VkExtent2D ext, const GxFrame *frame) {
     if (!ready || slot >= GPU_SLOTS) return false;
     tick++;
     kosongkan_sampah();
+    static uint64_t putaran_lalu;
+    const uint64_t kini = host_us();
+    const bool telat = kini - putaran_lalu > 20000;
+    putaran_lalu = kini;
     if (waktu) {
         if (waktu_ada[slot]) {
             uint64_t t[2];
             if (vkGetQueryPoolResults_(gd.device, waktu, 2 * slot, 2, sizeof t, t, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS && t[1] > t[0])
-                atur_skala(uint64_t(double(t[1] - t[0]) * ns_per_tik / 1000.0));
+{
+                const double us = double(t[1] - t[0]) * ns_per_tik / 1000.0;
+                g_perf[PERF_GPU] += uint64_t(us);
+                atur.hasil(float(us), skala_slot[slot], telat);
+            }
         }
         waktu_ada[slot] = true;
         vkCmdResetQueryPool_(cmd, waktu, 2 * slot, 2);
         vkCmdWriteTimestamp_(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, waktu, 2 * slot);
     }
+    if (frame && bersih_akhir) skala_kini = atur.kini;      // hanya di batas frame yang EFB-nya baru dihapus
+    skala_slot[slot] = frame ? skala_kini : 0;
+    g_skala_terendah = std::min(g_skala_terendah, skala_kini);
     struct Tutup { VkCommandBuffer c; unsigned s; ~Tutup() { if (waktu) vkCmdWriteTimestamp_(c, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, waktu, 2 * s + 1); } } akhir{cmd, slot};
     if (frame && !draw(cmd, slot, *frame)) return false;
     if (!have_image) return false;
