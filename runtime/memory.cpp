@@ -52,6 +52,8 @@ uint8_t *ptr(uint32_t a, uint32_t len) {
 void bad_access(const char *what, uint32_t a) {
 #ifndef __SWITCH__
     if (bad < 3) sim_tumpukan(what);
+#else
+    if (bad < 2) guest_jejak();
 #endif
     if (bad < 50) host_log("[mem] %s di luar RAM: 0x%08X", what, a);
     if (++bad > 100000) { host_log("[mem] terlalu banyak akses salah, berhenti"); host_guest_halt(); }

@@ -2,7 +2,9 @@
 // UBO dan kunci pipeline. Transformasi, cahaya, dan TEV dikerjakan shader. Disertakan dari gx.cpp.
 uint32_t xf[0x1060], arr_base[16], arr_stride[16];
 int32_t tevraw[8][4];              // [0-3] register PREV..C2, [4-7] konstanta K0-K3 (r, g, b, a)
-bool ubah_xf = true, ubah_bp = true;   // ada register yang nilainya berubah sejak perintah gambar terakhir
+// ada register yang nilainya berubah sejak perintah gambar terakhir; ubah_xfreg = XF selain matriks dan lampu
+bool ubah_xf = true, ubah_xfreg = true, ubah_bp = true;
+uint32_t kotor_xf = ~0u;           // bagian BlokXf yang harus diisi ulang: bit alamat / 256, bit 31 = register
 GxFrame g_build, g_ready;          // sedang disusun / siap diambil thread tampilan
 void tahan_tekstur(std::shared_ptr<const GxTexture> t) { g_build.tekstur.push_back(std::move(t)); }
 bool g_has_ready;
@@ -16,6 +18,8 @@ void xf_write(uint32_t a, uint32_t v) {
     if (a >= 0x1060 || xf[a] == v) return;
     xf[a] = v;
     ubah_xf = true;
+    if (a < 0x1000) kotor_xf |= 1u << (a >> 8);
+    else { kotor_xf |= 1u << 31; ubah_xfreg = true; }
 }
 void xf_indexed(int array, uint32_t cmd) {
     const uint32_t index = cmd >> 16, len = ((cmd >> 12) & 0xF) + 1, at = cmd & 0xFFF;
@@ -47,10 +51,12 @@ void warna4(float *o, uint32_t v) { for (int i = 0; i < 4; i++) o[i] = float(v >
 
 uint32_t blok_xf() {
     static BlokXf b;
-    memcpy(b.pos, xf, sizeof b.pos);
-    for (int i = 0; i < 32; i++) memcpy(b.nrm[i], &xf[0x400 + i * 3], 12);
-    memcpy(b.post, &xf[0x500], sizeof b.post);
-    for (int i = 0; i < 8; i++) {
+    const uint32_t k = kotor_xf;
+    kotor_xf = 0;
+    if (k & 0xF) memcpy(b.pos, xf, sizeof b.pos);
+    if (k & 0x10) for (int i = 0; i < 32; i++) memcpy(b.nrm[i], &xf[0x400 + i * 3], 12);
+    if (k & 0x20) memcpy(b.post, &xf[0x500], sizeof b.post);
+    if (k & 0x40) for (int i = 0; i < 8; i++) {
         const uint32_t at = 0x600 + i * 16;
         warna4(b.lampu[i].warna, xf[at + 3]);
         memcpy(b.lampu[i].cosatt, &xf[at + 4], 12);
@@ -58,6 +64,7 @@ uint32_t blok_xf() {
         memcpy(b.lampu[i].pos, &xf[at + 10], 12);
         memcpy(b.lampu[i].dir, &xf[at + 13], 12);
     }
+    if (!(k >> 31)) return taruh(&b, sizeof b, g_xf_lalu);
     for (int i = 0; i < 2; i++) { warna4(b.amb[i], xf[0x100A + i]); warna4(b.mat[i], xf[0x100C + i]); }
     for (int i = 0; i < 4; i++) b.proj[i] = xff(0x1020 + i);
     b.projz[0] = xff(0x1024); b.projz[1] = xff(0x1025); b.projz[2] = float(xf[0x1026] & 1);
@@ -87,18 +94,25 @@ uint32_t blok_tev() {
         koord[i][1] = float((bpreg[0x31 + 2 * i] & 0xFFFF) + 1);
     }
     const uint32_t ntahap = ((bpreg[0] >> 10) & 15) + 1;
-    for (uint32_t s = 0; s < 16; s++)
+    static uint32_t isi_tahap = 16;
+    if (isi_tahap > ntahap) memset(b.skala[ntahap], 0, (isi_tahap - ntahap) * sizeof b.skala[0]);
+    isi_tahap = ntahap;
+    for (uint32_t s = 0; s < ntahap; s++)
         for (int k = 0; k < 2; k++) {
-            const uint32_t o = s < ntahap ? bpreg[0x28 + s / 2] >> (s & 1 ? 12 : 0) : 0;
+            const uint32_t o = bpreg[0x28 + s / 2] >> (s & 1 ? 12 : 0);
             b.skala[s][k] = koord[o >> 3 & 7][k] / ukur[o & 7][k];
             b.skala[s][2 + k] = koord[o >> 3 & 7][k];
         }
-    for (int i = 0; i < 4; i++) {
+    static bool isi_ind = true;
+    const bool ind = bpreg[0] >> 16 & 7;       // bagian tekstur tak langsung hanya dibaca bila dipakai
+    if (!ind && isi_ind) { memset(b.skalat, 0, sizeof b.skalat); memset(b.indm, 0, sizeof b.indm); }
+    isi_ind = ind;
+    if (ind) for (int i = 0; i < 4; i++) {
         const uint32_t rf = bpreg[0x27] >> (6 * i), sk = bpreg[0x25 + i / 2] >> (i & 1 ? 8 : 0);
         for (int k = 0; k < 2; k++) b.skalat[i][k] = koord[rf >> 3 & 7][k] / float(1u << (sk >> (4 * k) & 15)) / ukur[rf & 7][k];
     }
     auto s11 = [](uint32_t v) { return int32_t(v << 21) >> 21; };
-    for (int i = 0; i < 3; i++) {
+    if (ind) for (int i = 0; i < 3; i++) {
         const uint32_t p = bpreg[6 + 3 * i], q = bpreg[7 + 3 * i], r = bpreg[8 + 3 * i];
         const float s = ldexpf(1.0f, int((p >> 22 & 3) | (q >> 22 & 3) << 2 | (r >> 22 & 3) << 4) - 17);
         const float m[8] = {s11(p) * s / 1024, s11(q) * s / 1024, s11(r) * s / 1024, s / 256, s11(p >> 11) * s / 1024, s11(q >> 11) * s / 1024, s11(r >> 11) * s / 1024, 0};
@@ -209,6 +223,30 @@ template <int N> void angka(const uint8_t *src, uint32_t count, uint32_t vsize, 
             memcpy(o, v, sizeof v);
         });
     };
+    if (n == uint32_t(N) && (a.fmt == 3 || a.fmt >= 4)) {      // dua bentuk terbanyak: float dan s16 lengkap
+        if (a.fmt >= 4) tiap(src, count, vsize, a, out, stride, [](const uint8_t *p, uint8_t *o) {
+            uint64_t v; memcpy(&v, p, 8);
+            v = __builtin_bswap64(v); v = v << 32 | v >> 32;
+            memcpy(o, &v, 8);
+            if (N == 3) { uint32_t w; memcpy(&w, p + 8, 4); w = __builtin_bswap32(w); memcpy(o + 8, &w, 4); }
+        });
+#ifdef __ARM_NEON
+        else if (N == 3) tiap(src, count, vsize, a, out, stride, [s](const uint8_t *p, uint8_t *o) {
+            const int16x4_t h = vreinterpret_s16_u8(vrev16_u8(vld1_u8(p)));      // dua byte lebihan masih di RAM game
+            const float32x4_t v = vmulq_n_f32(vcvtq_f32_s32(vmovl_s16(h)), s);
+            vst1_f32(reinterpret_cast<float *>(o), vget_low_f32(v));
+            vst1q_lane_f32(reinterpret_cast<float *>(o) + 2, v, 2);
+        });
+        else tiap(src, count, vsize, a, out, stride, [s](const uint8_t *p, uint8_t *o) {
+            uint32_t w; memcpy(&w, p, 4);
+            const int16x4_t h = vreinterpret_s16_u8(vrev16_u8(vreinterpret_u8_u32(vdup_n_u32(w))));
+            vst1_f32(reinterpret_cast<float *>(o), vmul_n_f32(vcvt_f32_s32(vget_low_s32(vmovl_s16(h))), s));
+        });
+#else
+        else isi([s](const uint8_t *p, uint32_t k) { return int16_t(be16(p + 2 * k)) * s; });
+#endif
+        return;
+    }
     switch (a.fmt) {
     case 0: isi([s](const uint8_t *p, uint32_t k) { return p[k] * s; }); break;
     case 1: isi([s](const uint8_t *p, uint32_t k) { return int8_t(p[k]) * s; }); break;
@@ -347,11 +385,29 @@ bool g_simTanpaDual;    // driver Vulkan simulasi tidak punya dual source: alfa 
 namespace {
 uint32_t bentuk_prim(uint32_t prim) { return prim >= 7 ? 2 : prim >= 5 ? 1 : 0; }
 
+// Awal vertex dibulatkan ke kelipatan ukurannya, sehingga perender cukup sekali memasang buffer dan memakai nomor vertex
+uint32_t awal_vertex(uint32_t stride) {
+    const size_t n = (g_build.vertex.size() + stride - 1) / stride * stride;
+    g_build.vertex.resize(n);
+    return uint32_t(n);
+}
 // Pastikan perintah terakhir cocok dengan keadaan sekarang dan masih muat `count` vertex; bila tidak, mulai yang baru.
 void siap_gambar(uint32_t bentuk, uint32_t count, const Plan &pl) {
     static uint32_t bentuk_lalu, vfmt_lalu, stride_lalu;
     const bool muat = g_sambung && g_nvertex + count <= 65535 && pl.vfmt == vfmt_lalu && pl.stride == stride_lalu;
     if (muat && !ubah_xf && !ubah_bp && bentuk == bentuk_lalu) return;
+    if (muat && !ubah_bp && !ubah_xfreg && bentuk == bentuk_lalu) {      // hanya matriks yang berganti (tulang, benda)
+        ubah_xf = false;
+        const uint32_t at = blok_xf();
+        if (at == g_xf_at) return;
+        g_xf_at = g_kini.xf = at;
+        g_kini.vertex = awal_vertex(pl.stride);
+        g_kini.indeks = uint32_t(g_build.indeks.size());
+        g_kini.jumlah = 0;
+        g_build.perintah.push_back(g_kini);
+        g_nvertex = 0;
+        return;
+    }
     static GxPipe p;
     static GxPerintah lama;
     if (muat) lama = g_kini;
@@ -377,10 +433,10 @@ void siap_gambar(uint32_t bentuk, uint32_t count, const Plan &pl) {
     g_kini.pipa = nomor_pipa(p);
     g_kini.xf = g_xf_at;
     g_kini.tev = g_tev_at;
-    ubah_xf = ubah_bp = false;
+    ubah_xf = ubah_xfreg = ubah_bp = false;
     bentuk_lalu = bentuk; vfmt_lalu = pl.vfmt; stride_lalu = pl.stride;
     if (muat && sama_keadaan(g_kini, lama)) return;    // register berubah tetapi hasilnya sama: tetap disambung
-    g_kini.vertex = uint32_t(g_build.vertex.size());
+    g_kini.vertex = awal_vertex(pl.stride);
     g_kini.indeks = uint32_t(g_build.indeks.size());
     g_kini.jumlah = 0;
     g_build.perintah.push_back(g_kini);
@@ -439,7 +495,7 @@ void draw(uint8_t op, const uint8_t *data, uint32_t count, uint32_t vsize) {
 // menyatakan data vertex berubah (perintah 0x48) atau frame selesai.
 struct Rentang { const uint8_t *p; uint32_t len; uint64_t sidik; };
 struct Simpanan {
-    uint32_t len = 0, nvertex = 0, dipakai = 0, tunda = 0, meleset = 0, masa = 0;
+    uint32_t len = 0, nvertex = 0, dipakai = 0, meleset = 0, masa = 0;
     uint64_t draws = 0, asal = 0;
     std::vector<Rentang> rentang;      // [0] = display list-nya sendiri, sisanya larik yang dibaca
     std::vector<uint8_t> unik;         // vertex mentah (indeks larik) tanpa kembaran, untuk mengisi ulang `vertex`
@@ -449,7 +505,9 @@ struct Simpanan {
 std::unordered_map<uint64_t, Simpanan> g_simpanan;
 size_t g_simpanan_byte;
 uint32_t g_masa = 1;               // naik saat hasil periksa blok harus diulang
-const uint8_t *g_tolak;            // deretan yang ditolak deret() digambar satu per satu sampai alamat ini, tanpa bertanya lagi
+// Deretan yang baru terlihat. Baru disimpan (mahal: kembarannya dicari) sesudah isinya tiga kali sama; yang ditulis ulang
+// game tiap frame (jejak pedang, percikan) tidak pernah sampai ke sana dan selalu lewat deret_langsung.
+struct Calon { uint64_t kunci, sidik; int32_t sama; } g_calon[4096];
 
 uint64_t sidik_blok(const uint8_t *p) {
     static struct { const uint8_t *p; uint32_t masa; uint64_t v; } memo[8192];
@@ -531,24 +589,93 @@ bool urai_simpanan(Simpanan &s, const uint8_t *p, size_t len, uint32_t f, const 
     return true;
 }
 size_t isi_simpanan(const Simpanan &s) { return s.vertex.capacity() + s.unik.capacity(); }
+// Primitif segitiga berurutan yang utuh dan berformat sama mulai dari `p`
+struct Deretan { size_t len; uint32_t vertex, primitif; };
+Deretan ukur_deret(const uint8_t *p, size_t len, uint32_t f, uint32_t vsize) {
+    Deretan d{};
+    for (size_t at = 0; at < len;) {
+        if (!p[at]) { at++; continue; }
+        if (p[at] < 0x80 || p[at] >= 0xA8 || (p[at] & 7u) != f || at + 3 > len) break;
+        const uint32_t count = be16(p + at + 1);
+        if (at + 3 + size_t(count) * vsize > len) break;
+        if (!dl_depth && p[at] == 0x98 && count == 8) break;      // mungkin pembilas pipa GPU: diperiksa di draw()
+        at += 3 + size_t(count) * vsize;
+        d.len = at; d.vertex += count; d.primitif++;
+    }
+    return d;
+}
+// Seluruh deretan sekaligus, tanpa disimpan: vertexnya dirapatkan dulu supaya tiap atribut diurai dalam satu putaran.
+void deret_langsung(const uint8_t *p, const Deretan &d, const Plan &pl, uint32_t vsize) {
+    static Tampung<uint8_t> rapat;
+    siap_gambar(0, d.vertex, pl);
+    rapat.resize(size_t(d.vertex) * vsize);
+    uint32_t dasar = g_nvertex, n = 0;
+    uint8_t *ke = rapat.data();
+    for (size_t at = 0; at < d.len;) {
+        if (!p[at]) { at++; continue; }
+        const uint32_t prim = p[at] >> 3 & 7, count = be16(p + at + 1);
+        const size_t besar = size_t(count) * vsize, awal = g_build.indeks.size();
+        memcpy(ke, p + at + 3, besar);
+        ke += besar;
+        const uint32_t m = jumlah_indeks(prim, count);
+        g_build.indeks.resize(awal + m);
+        tulis_indeks(g_build.indeks.data() + awal, prim, count, [dasar](uint32_t i) { return uint16_t(dasar + i); });
+        dasar += count; n += m;
+        at += 3 + besar;
+    }
+    tulis_vertex(pl, rapat.data(), d.vertex, vsize);
+    g_nvertex += d.vertex;
+    g_build.perintah.back().jumlah += n;
+    st.draws += d.primitif;
+    st.vertices += d.vertex;
+}
 // Gambar deretan primitif di `p`; hasil = byte yang sudah dikerjakan, 0 = kerjakan lewat jalur biasa.
 size_t deret(const uint8_t *p, size_t len) {
-    if (p < g_tolak && p >= g_tolak - 0x10000) return 0;
     const uint32_t f = p[0] & 7;
     if (p[0] >= 0xA8 || (bpreg[0] >> 14 & 3) == 3) return 0;
     const Plan &pl = plan_vertex(f);
-    uint64_t kunci = (uint64_t(uintptr_t(p)) * 0x9E3779B97F4A7C15ull) ^ pl.sidik ^ uint64_t(len) << 40;
-    if (pl.nmtx) kunci ^= (uint64_t(xf[0x1019]) << 32 | xf[0x1018]) * 0xD6E8FEB86659FD93ull;
-    Simpanan &s = g_simpanan[kunci];
+    const uint32_t vsize = vertex_size_cepat(f);
+    uint64_t kunci = 0;
+    Simpanan *ada = nullptr;
+    if (dl_depth) {
+        kunci = (uint64_t(uintptr_t(p)) * 0x9E3779B97F4A7C15ull) ^ pl.sidik ^ uint64_t(len) << 40;
+        if (pl.nmtx) kunci ^= (uint64_t(xf[0x1019]) << 32 | xf[0x1018]) * 0xD6E8FEB86659FD93ull;
+        const auto it = g_simpanan.find(kunci);
+        if (it != g_simpanan.end()) {
+            Simpanan &s = it->second;
+            if (s.masa == g_masa || sidik_rentang(s.rentang[0].p, s.rentang[0].len) == s.rentang[0].sidik) ada = &s;
+            else { g_simpanan_byte -= isi_simpanan(s); g_simpanan.erase(it); }
+        }
+    }
+    if (!ada) {
+        const Deretan d = vsize ? ukur_deret(p, len, f, vsize) : Deretan{};
+        if (!d.len || d.vertex > 65535) return 0;
+        if (dl_depth && d.vertex >= 24) {
+            Calon &c = g_calon[(kunci ^ kunci >> 32) & 4095];
+            const uint64_t h = sidik_rentang(p, uint32_t(d.len));
+            if (c.kunci != kunci || c.sidik != h) c = {kunci, h, 0};
+            else if (++c.sama >= 3) {
+                Simpanan &s = g_simpanan[kunci];
+                const uint64_t t0 = host_us();
+                if (urai_simpanan(s, p, len, f, pl, vsize)) { ada = &s; g_simpanan_byte += isi_simpanan(s); s.masa = g_masa; }
+                else { g_simpanan.erase(kunci); c.sama = -600; }
+                g_lonjak.model += host_us() - t0;
+                g_lonjak.n_model++;
+            }
+        }
+        if (!ada) {
+            if (d.primitif == 1) return 0;
+            deret_langsung(p, d, pl, vsize);
+            return d.len;
+        }
+    }
+    Simpanan &s = *ada;
     s.dipakai = frame_no;
-    if (s.tunda > frame_no) { g_tolak = p + s.len; return 0; }
-    bool ada = s.nvertex != 0;
-    if (ada && s.masa != g_masa) {
-        ada = sidik_rentang(s.rentang[0].p, s.rentang[0].len) == s.rentang[0].sidik;
+    if (s.masa != g_masa) {
         // Model yang digerakkan CPU: susunannya tetap, hanya isi lariknya yang baru. Cukup vertexnya yang diisi ulang;
         // sesudah tiga kali berturut-turut lariknya tidak diperiksa lagi (dicoba lagi tiap 128 frame).
-        if (ada && s.meleset >= 3 && ((frame_no + s.nvertex) & 127) == 0) s.meleset = 2;
-        if (ada && s.meleset < 3) {
+        if (s.meleset >= 3 && ((frame_no + s.nvertex) & 127) == 0) s.meleset = 2;
+        if (s.meleset < 3) {
             bool beda = false;
             for (size_t i = 1; i < s.rentang.size(); i++) {
                 Rentang &x = s.rentang[i];
@@ -559,18 +686,11 @@ size_t deret(const uint8_t *p, size_t len) {
             if (s.meleset >= 3) s.vertex.clear();
             else if (beda || s.vertex.empty()) {
                 s.vertex.resize(size_t(s.nvertex) * pl.stride);
-                tulis_vertex_ke(pl, s.unik.data(), s.nvertex, vertex_size_cepat(f), s.vertex.data());
+                tulis_vertex_ke(pl, s.unik.data(), s.nvertex, vsize, s.vertex.data());
             }
         }
+        s.masa = g_masa;
     }
-    if (!ada) {
-        g_simpanan_byte -= isi_simpanan(s);
-        const bool jadi = urai_simpanan(s, p, len, f, pl, vertex_size_cepat(f));
-        g_simpanan_byte += isi_simpanan(s);
-        s.meleset = 0;
-        if (!jadi) { s.nvertex = 0; s.tunda = frame_no + 600; g_tolak = p + s.len; return 0; }
-    }
-    s.masa = g_masa;
     st.draws += s.draws;
     st.vertices += s.asal;
     siap_gambar(0, s.nvertex, pl);
@@ -579,7 +699,7 @@ size_t deret(const uint8_t *p, size_t len) {
     const size_t nv = size_t(s.nvertex) * pl.stride;
     g_build.vertex.resize(av + nv);
     if (s.meleset < 3) memcpy(g_build.vertex.data() + av, s.vertex.data(), nv);
-    else tulis_vertex_ke(pl, s.unik.data(), s.nvertex, vertex_size_cepat(f), g_build.vertex.data() + av);
+    else tulis_vertex_ke(pl, s.unik.data(), s.nvertex, vsize, g_build.vertex.data() + av);
     g_build.indeks.resize(ai + n);
     uint16_t *o = g_build.indeks.data() + ai;
     const uint16_t *q = s.indeks.data();
@@ -588,12 +708,24 @@ size_t deret(const uint8_t *p, size_t len) {
     g_build.perintah.back().jumlah += uint32_t(n);
     return s.len;
 }
+// Buang yang lama tidak dipakai, dicicil sedikit tiap frame: memeriksa semuanya sekaligus membuat satu frame macet
 void simpanan_rapikan() {
-    if (frame_no % 64 && g_simpanan_byte < (48u << 20)) return;
-    const uint32_t batas = g_simpanan_byte < (48u << 20) ? 300 : 2;
-    for (auto it = g_simpanan.begin(); it != g_simpanan.end();) {
-        if (frame_no - it->second.dipakai > batas) { g_simpanan_byte -= isi_simpanan(it->second); it = g_simpanan.erase(it); }
-        else ++it;
+    static size_t ember;
+    const size_t banyak = g_simpanan.bucket_count();
+    const bool penuh = g_simpanan_byte >= (48u << 20);
+    const uint32_t batas = penuh ? 30 : 300;
+    uint64_t buang[32];
+    int n = 0;
+    for (size_t k = std::min<size_t>(banyak, banyak / (penuh ? 16 : 128) + 1); k && n < 32; k--) {
+        if (ember >= banyak) ember = 0;
+        for (auto it = g_simpanan.begin(ember); it != g_simpanan.end(ember) && n < 32; ++it)
+            if (frame_no - it->second.dipakai > batas) buang[n++] = it->first;
+        ember++;
+    }
+    for (int i = 0; i < n; i++) {
+        const auto it = g_simpanan.find(buang[i]);
+        g_simpanan_byte -= isi_simpanan(it->second);
+        g_simpanan.erase(it);
     }
 }
 
@@ -602,15 +734,41 @@ void daerah(int16_t *a) {
     a[0] = int16_t(bpreg[0x49] & 0x3FF); a[1] = int16_t(bpreg[0x49] >> 10 & 0x3FF);
     a[2] = int16_t((bpreg[0x4A] & 0x3FF) + 1); a[3] = int16_t((bpreg[0x4A] >> 10 & 0x3FF) + 1);
 }
+// Frame yang datang 4 penyegaran atau lebih sesudah frame sebelumnya: catat waktunya habis di mana
+void catat_lonjak(uint64_t kini, uint64_t tunggu_gpu, size_t perintah) {
+    static uint64_t lalu;
+    static int kali;
+    Lonjak &l = g_lonjak;
+    l.urai += kini - tunggu_gpu - l.mulai;
+    const uint64_t tidur = g_perf[PERF_WAIT];
+#ifdef __SWITCH__
+    const uint64_t berat = 50000;
+#else
+    static const uint64_t berat = getenv("SIM_BERAT") ? atoi(getenv("SIM_BERAT")) : 50000;   // mikrodetik
+#endif
+    if (lalu && (kini - lalu >= 60000 || l.urai >= berat) && kali < 600) {
+        kali++;
+        host_log("[lonjak] frame=%u jarak=%llu ms: urai=%llu (tekstur %llu/%u, model %llu/%u, %u KB, %u perintah) tunggu_gpu=%llu game_tidur=%llu", frame_no,
+                 (unsigned long long)(kini - lalu) / 1000, (unsigned long long)l.urai / 1000, (unsigned long long)l.tekstur / 1000, l.n_tekstur,
+                 (unsigned long long)l.model / 1000, l.n_model, l.byte >> 10, unsigned(perintah), (unsigned long long)tunggu_gpu / 1000, (unsigned long long)(tidur - l.tunggu_game) / 1000);
+    }
+    lalu = kini;
+    l = Lonjak{};
+    l.mulai = kini;
+    l.tunggu_game = tidur;
+}
 void terbitkan() {
     pthread_mutex_lock(&front_lock);
     // semua frame ditampilkan: salinan EFB frame ini bisa dipakai frame berikutnya
     const uint64_t t0 = host_us();
     while (g_has_ready) pthread_cond_wait(&front_cond, &front_lock);
-    g_tunggu_layar += host_us() - t0;
+    const uint64_t t1 = host_us();
+    g_tunggu_layar += t1 - t0;
+    const size_t banyak = g_build.perintah.size();
     std::swap(g_ready, g_build);
     g_has_ready = true;
     pthread_mutex_unlock(&front_lock);
+    catat_lonjak(t1, t1 - t0, banyak);
     g_build.bersih();
     g_xf_lalu = g_tev_lalu = {};
     putus();
@@ -618,7 +776,7 @@ void terbitkan() {
     g_masa++;
     tex_rapikan();
     simpanan_rapikan();
-    ubah_xf = ubah_bp = true;
+    ubah_xf = ubah_xfreg = ubah_bp = true;
 }
 void salin_efb(uint32_t data) {
     putus();

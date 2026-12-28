@@ -8,6 +8,9 @@
 #ifdef __ARM_FEATURE_CRC32
 #include <arm_acle.h>
 #endif
+#ifdef __ARM_NEON
+#include <arm_neon.h>
+#endif
 #include <chrono>
 #include <deque>
 #include <math.h>
@@ -71,6 +74,9 @@ uint32_t vertex_size_cepat(uint32_t f) {
     return ukuran[f];
 }
 
+// Rincian kerja pengurai untuk satu frame, dicatat bila frame itu terlambat (terbitkan di gx_draw.inc)
+struct Lonjak { uint64_t mulai, urai, tekstur, model, tunggu_game; uint32_t n_tekstur, n_model, byte; } g_lonjak;
+
 #include "gx_tex.inc"
 #include "gx_draw.inc"
 
@@ -86,7 +92,7 @@ void bp(uint32_t v) {
     if (bpreg[reg] == data) return;
     bpreg[reg] = data;
     ubah_bp = true;
-    if (reg == 0x59) ubah_xf = true;                              // letak EFB ikut di viewport
+    if (reg == 0x59) { ubah_xf = ubah_xfreg = true; kotor_xf |= 1u << 31; }   // letak EFB ikut di viewport
 }
 
 size_t run(const uint8_t *p, size_t len);
@@ -127,13 +133,13 @@ size_t one(const uint8_t *p, size_t len) {
         st.display_lists++;
         const uint8_t *dl = guest_ptr(0x80000000u | (addr & 0x1FFFFFFF), size);
         if (!dl || dl_depth > 0) st.errors++;
-        else { g_tolak = nullptr; dl_depth++; run(dl, size); dl_depth--; }
+        else { dl_depth++; run(dl, size); dl_depth--; }
         return 9;
     }
     if (op == 0x61) { if (len < 5) return 0; bp(be32(p + 1)); return 5; }
     if (op >= 0x80 && op < 0xC0) {
         if (len < 3) return 0;
-        if (dl_depth) if (const size_t n = deret(p, len)) return n;
+        if (const size_t n = deret(p, len)) return n;
         uint32_t count = be16(p + 1);
         const uint32_t vsize = vertex_size_cepat(op & 7);
         size_t n = 3 + size_t(count) * vsize;
@@ -184,8 +190,12 @@ void *worker(void *) {
         queue.pop_front();
         pthread_mutex_unlock(&q_lock);
         const uint64_t t0 = host_us();
+        g_lonjak.mulai = t0;
+        g_lonjak.byte += uint32_t(chunk.size());
         parse(chunk);
-        g_perf[PERF_DRAW] += host_us() - t0;
+        const uint64_t t1 = host_us();
+        g_lonjak.urai += t1 - g_lonjak.mulai;
+        g_perf[PERF_DRAW] += t1 - t0;
         pthread_mutex_lock(&q_lock);
         q_bytes -= chunk.size();
         q_finished++;
@@ -281,4 +291,5 @@ extern "C" void gx_reset(void) {
     buf.clear(); st = GxStats{}; vcd_lo = vcd_hi = 0; dl_depth = 0;
     memset(vat_a, 0, sizeof vat_a); memset(vat_b, 0, sizeof vat_b); memset(vat_c, 0, sizeof vat_c);
     draw_reset();
+    kotor_xf = ~0u;
 }

@@ -179,3 +179,5 @@ extern "C" void guest_run(void) {
     host_log("fungsi awal kembali (r3=0x%08X)", g_cpu.gpr[3]);
     guest_status();
 }
+// posisi semua thread game di kode aslinya, untuk laporan kesalahan
+extern "C" void guest_jejak(void) { host_log("[posisi] lr=0x%08X", g_cpu.lr); thread_report(g_cpu.gpr[1]); }

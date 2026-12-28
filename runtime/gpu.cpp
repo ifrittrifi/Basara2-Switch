@@ -11,6 +11,8 @@
 #include <stdio.h>
 #include <string.h>
 #include <string>
+#include <math.h>
+#include <unordered_map>
 #include <sys/stat.h>
 
 #define FUNCS(X) \
@@ -25,6 +27,7 @@
     X(vkCreatePipelineCache) X(vkGetPipelineCacheData) X(vkDestroyShaderModule) \
     X(vkCreateQueryPool) X(vkCmdResetQueryPool) X(vkCmdWriteTimestamp) X(vkGetQueryPoolResults)
 
+float g_skala_terendah = 9;
 namespace {
 #define DECL(n) PFN_##n n##_;
 FUNCS(DECL)
@@ -37,8 +40,8 @@ std::string folder;                         // berkas shader; kosong = tidak dis
 
 struct Image { VkImage image; VkDeviceMemory mem; VkImageView view; };
 struct Buffer { VkBuffer buf; VkDeviceMemory mem; uint8_t *map; VkDeviceSize size; };
-struct Tex { Image img; uint64_t used; };
-struct Salinan { Image img; VkFramebuffer fb; int w, h; uint64_t used; };
+struct Tex { Image img; uint64_t used, nomor; };          // nomor: tidak pernah dipakai ulang, tanda gambar ini di kunci set
+struct Salinan { Image img; VkFramebuffer fb; int w, h; uint64_t used, nomor; };
 struct UrutPipa { bool operator()(const GxPipe &a, const GxPipe &b) const { return memcmp(&a, &b, sizeof a) < 0; } };
 
 Image color, depth;
@@ -58,8 +61,25 @@ std::atomic<bool> berubah;
 VkQueryPool waktu;                          // lama kerja GPU per frame
 float ns_per_tik;
 bool waktu_ada[GPU_SLOTS];
-std::map<uint64_t, Tex> textures;           // id 0 = putih 1x1 (tanpa tekstur)
-std::map<uint32_t, Salinan> salinan;
+std::unordered_map<uint64_t, Tex> textures;           // id 0 = putih 1x1 (tanpa tekstur)
+std::unordered_map<uint32_t, Salinan> salinan;
+uint64_t nomor_gambar;
+// Set berisi 8 tekstur disimpan antarframe: sebagian besar kombinasi terpakai lagi tiap frame, sedangkan membuatnya mahal.
+struct KunciSet { uint64_t gambar[8]; uint32_t sampler[8]; bool operator==(const KunciSet &o) const { return !memcmp(this, &o, sizeof o); } };
+struct SidikSet { size_t operator()(const KunciSet &k) const {
+    uint64_t v[sizeof(KunciSet) / 8], h = 0xCBF29CE484222325ull;
+    memcpy(v, &k, sizeof k);
+    for (uint64_t x : v) { h = (h ^ x) * 0x9E3779B97F4A7C15ull; h ^= h >> 32; }
+    return size_t(h);
+} };
+std::unordered_map<KunciSet, VkDescriptorSet, SidikSet> set_tersimpan;
+struct KolamSet { VkDescriptorPool pool; uint64_t sejak; };
+std::vector<KolamSet> kolam_lama;           // menunggu GPU selesai, lalu dipakai lagi
+VkDescriptorPool kolam_kini;
+// Skala gambar saat ini. Turun sementara bila GPU tidak sanggup (jurus dengan efek memenuhi layar), lalu naik lagi.
+float skala_kini = 2;
+bool bersih_akhir;                          // frame lalu berakhir dengan EFB dihapus: skala boleh berganti
+int tenang;
 Salinan layar{};                            // XFB terakhir
 struct Sampah { Image img; VkFramebuffer fb; uint64_t sejak; };
 std::vector<Sampah> sampah;                 // dibuang setelah GPU pasti selesai memakainya
@@ -306,14 +326,11 @@ bool upload(VkCommandBuffer cmd, unsigned slot, const GxFrame &f) {
     auto want = [&](const GxTexture *t) {
         const auto it = textures.find(t->id);
         if (it != textures.end()) { it->second.used = tick; return; }
-        textures[t->id] = Tex{{}, tick};
+        textures[t->id] = Tex{{}, tick, ++nomor_gambar};
         todo.push_back(t);
     };
     want(&white);
-    for (const GxPerintah &p : f.perintah)
-        if (p.jenis == GX_GAMBAR)
-            for (const GxBind &b : p.ikat)
-                if (b.tex) want(b.tex);
+    for (const auto &t : f.tekstur) want(t.get());
     VkDeviceSize total = 0;
     for (const GxTexture *t : todo) total += (t->px.size() + 15) & ~size_t(15);
     Buffer &sb = slots[slot].staging;
@@ -351,8 +368,33 @@ VkDescriptorSet set_baru(unsigned slot, VkDescriptorSetLayout l) {
     VkDescriptorSet s = VK_NULL_HANDLE;
     return vkAllocateDescriptorSets_(gd.device, &ai, &s) == VK_SUCCESS ? s : VK_NULL_HANDLE;
 }
-void rekt(VkCommandBuffer cmd, int w, int h) {
-    const VkViewport v{0, 0, float(w), float(h), 0, 1};
+VkDescriptorPool buat_kolam(uint32_t set, uint32_t gambar, uint32_t ubo) {
+    const VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, gambar}, {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, ubo}};
+    VkDescriptorPoolCreateInfo pc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    pc.maxSets = set; pc.poolSizeCount = ubo ? 2 : 1; pc.pPoolSizes = ps;
+    VkDescriptorPool p = VK_NULL_HANDLE;
+    return vkCreateDescriptorPool_(gd.device, &pc, nullptr, &p) == VK_SUCCESS ? p : VK_NULL_HANDLE;
+}
+constexpr uint32_t SET_MAKS = 6144;
+// Di awal frame: bila kolam hampir penuh, mulai yang kosong. Yang lama dipakai lagi setelah GPU pasti selesai membacanya.
+bool siapkan_kolam() {
+    if (kolam_kini && set_tersimpan.size() < SET_MAKS / 3) return true;
+    if (kolam_kini) kolam_lama.push_back({kolam_kini, tick});
+    set_tersimpan.clear();
+    kolam_kini = VK_NULL_HANDLE;
+    if (!kolam_lama.empty() && tick - kolam_lama[0].sejak > GPU_SLOTS + 1) {
+        kolam_kini = kolam_lama[0].pool;
+        kolam_lama.erase(kolam_lama.begin());
+        OK(vkResetDescriptorPool_(gd.device, kolam_kini, 0));
+    } else kolam_kini = buat_kolam(SET_MAKS, SET_MAKS * 8, 0);
+    return kolam_kini != VK_NULL_HANDLE;
+}
+VkRect2D kotak(float x, float y, float w, float h) {    // piksel EFB -> piksel gambar
+    const int x0 = int(x * skala_kini), y0 = int(y * skala_kini);
+    return {{x0, y0}, {uint32_t(int(ceilf((x + w) * skala_kini)) - x0), uint32_t(int(ceilf((y + h) * skala_kini)) - y0)}};
+}
+void rekt(VkCommandBuffer cmd, float w, float h) {
+    const VkViewport v{0, 0, w, h, 0, 1};
     const VkRect2D s{{0, 0}, {uint32_t(w), uint32_t(h)}};
     vkCmdSetViewport_(cmd, 0, 1, &v);
     vkCmdSetScissor_(cmd, 0, 1, &s);
@@ -365,14 +407,15 @@ bool salin(VkCommandBuffer cmd, unsigned slot, Salinan &s, bool xfb, const GxPer
         if (!make_image(s.img, w, h, 1, VK_FORMAT_R8G8B8A8_UNORM,
                         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, VK_IMAGE_ASPECT_COLOR_BIT)) return false;
         s.fb = make_fb(xfb ? pass_layar : pass_salin, &s.img.view, 1, w, h);
-        s.w = w; s.h = h;
+        s.w = w; s.h = h; s.nomor = ++nomor_gambar;
         if (!s.fb) return false;
     }
     s.used = tick;
     const VkDescriptorSet set = set_baru(slot, set_salin);
     if (!set) return false;
     const bool dalam = !xfb && (p.format & 32);
-    const bool kecil = w < p.asal[2] * skala;
+    const float bagian = skala_kini / float(skala);            // bagian EFB yang terpakai
+    const bool kecil = w < p.asal[2] * skala || bagian < 1;
     const VkDescriptorImageInfo ii{sampler(kecil && !dalam ? 0x30 : 0), dalam ? depth.view : color.view,
                                    dalam ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     VkWriteDescriptorSet wr{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
@@ -384,8 +427,10 @@ bool salin(VkCommandBuffer cmd, unsigned slot, Salinan &s, bool xfb, const GxPer
     vkCmdBindPipeline_(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, xfb ? pipa_layar : pipa_salin);
     vkCmdBindDescriptorSets_(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_salin, 0, 1, &set, 0, nullptr);
     rekt(cmd, w, h);
-    struct { float asal[4]; uint32_t fmt; } pc = {{p.asal[0] / float(GX_WIDTH), p.asal[1] / float(GX_HEIGHT), p.asal[2] / float(GX_WIDTH),
-                                                   p.asal[3] / float(GX_HEIGHT)}, xfb ? 4u : p.format};
+    // tepi kanan-bawah dikurangi setengah piksel supaya penyaringnya tidak ikut membaca bagian yang tidak terpakai
+    const float tepi = bagian < 1 ? 0.5f / skala_kini : 0;
+    struct { float asal[4]; uint32_t fmt; } pc = {{p.asal[0] * bagian / GX_WIDTH, p.asal[1] * bagian / GX_HEIGHT, (p.asal[2] - tepi) * bagian / GX_WIDTH,
+                                                   (p.asal[3] - tepi) * bagian / GX_HEIGHT}, xfb ? 4u : p.format};
     vkCmdPushConstants_(cmd, layout_salin, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, &pc);
     vkCmdDraw_(cmd, 3, 1, 0, 0);
     vkCmdEndRenderPass_(cmd);
@@ -394,6 +439,10 @@ bool salin(VkCommandBuffer cmd, unsigned slot, Salinan &s, bool xfb, const GxPer
 
 bool draw(VkCommandBuffer cmd, unsigned slot, const GxFrame &f) {
     Slot &sl = slots[slot];
+    if (!siapkan_kolam()) return false;
+    static std::vector<VkPipeline> pipa_frame;
+    pipa_frame.clear();
+    for (const GxPipe &k : f.pipa) pipa_frame.push_back(pipeline(k));
     if (!upload(cmd, slot, f)) return false;
     if (!isi(sl.vertex, f.vertex.data(), f.vertex.size(), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT) ||
         !isi(sl.indeks, f.indeks.data(), f.indeks.size() * 2, VK_BUFFER_USAGE_INDEX_BUFFER_BIT) ||
@@ -432,7 +481,9 @@ bool draw(VkCommandBuffer cmd, unsigned slot, const GxFrame &f) {
         VkRenderPassBeginInfo rb{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
         rb.renderPass = pass_efb; rb.framebuffer = fb_efb; rb.renderArea.extent = {uint32_t(GX_WIDTH * skala), uint32_t(GX_HEIGHT * skala)};
         vkCmdBeginRenderPass_(cmd, &rb, VK_SUBPASS_CONTENTS_INLINE);
-        rekt(cmd, GX_WIDTH * skala, GX_HEIGHT * skala);
+        rekt(cmd, GX_WIDTH * skala_kini, GX_HEIGHT * skala_kini);
+        const VkDeviceSize nol = 0;
+        vkCmdBindVertexBuffers_(cmd, 0, 1, &sl.vertex.buf, &nol);
         vkCmdBindIndexBuffer_(cmd, sl.indeks.buf, 0, VK_INDEX_TYPE_UINT16);
         dalam_pass = true;
         terpasang = VK_NULL_HANDLE;
@@ -449,6 +500,7 @@ bool draw(VkCommandBuffer cmd, unsigned slot, const GxFrame &f) {
             tutup();
             if (!salin(cmd, slot, layar, true, p, p.asal[2] * skala, p.asal[3] * skala)) return false;
             have_image = true;
+            bersih_akhir = false;
             continue;
         }
         buka();
@@ -463,35 +515,45 @@ bool draw(VkCommandBuffer cmd, unsigned slot, const GxFrame &f) {
             if (p.bagian & 4) { a[n].aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT; a[n].clearValue.depthStencil.depth = p.kedalaman; n++; }
             const int w = std::min<int>(p.asal[2], GX_WIDTH - p.asal[0]), h = std::min<int>(p.asal[3], GX_HEIGHT - p.asal[1]);
             if (w <= 0 || h <= 0) continue;
-            const VkClearRect r{{{p.asal[0] * skala, p.asal[1] * skala}, {uint32_t(w * skala), uint32_t(h * skala)}}, 0, 1};
+            const VkClearRect r{kotak(p.asal[0], p.asal[1], w, h), 0, 1};
+            if ((p.bagian & 5) == 5) bersih_akhir = true;
             vkCmdClearAttachments_(cmd, n, a, 1, &r);
             continue;
         }
-        const GxPipe &kunci = f.pipa[p.pipa];
-        const VkPipeline pipa = pipeline(kunci);
+        const VkPipeline pipa = pipa_frame[p.pipa];
         if (!pipa || !p.jumlah || p.gunting[2] <= 0 || p.gunting[3] <= 0) continue;
         if (pipa != terpasang) { vkCmdBindPipeline_(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipa); terpasang = pipa; }
         bool sama = lalu != nullptr;
         for (int i = 0; sama && i < 8; i++)
             sama = lalu->ikat[i].tex == p.ikat[i].tex && lalu->ikat[i].salinan == p.ikat[i].salinan && lalu->ikat[i].sampler == p.ikat[i].sampler;
         if (!sama) {
-            if (!(tekstur = set_baru(slot, set_tex))) { host_log("[gpu] descriptor habis"); break; }
             VkDescriptorImageInfo ii[8];
+            KunciSet ks;
             for (int i = 0; i < 8; i++) {
-                VkImageView v = textures[0].img.view;
+                const Tex *t = &textures[p.ikat[i].salinan || !p.ikat[i].tex ? 0 : p.ikat[i].tex->id];
+                VkImageView v = t->img.view;
+                ks.gambar[i] = t->nomor;
+                ks.sampler[i] = p.ikat[i].sampler;
                 if (p.ikat[i].salinan) {
                     const auto it = salinan.find(p.ikat[i].salinan);
-                    if (it != salinan.end() && it->second.img.view) { v = it->second.img.view; it->second.used = tick; }
-                } else if (p.ikat[i].tex) v = textures[p.ikat[i].tex->id].img.view;
+                    if (it != salinan.end() && it->second.img.view) { v = it->second.img.view; ks.gambar[i] = it->second.nomor; it->second.used = tick; }
+                }
                 ii[i] = {sampler(p.ikat[i].sampler), v, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
             }
+            VkDescriptorSet &s = set_tersimpan[ks];
             VkWriteDescriptorSet w[8]{};
-            for (int i = 0; i < 8; i++) {
+            const bool set_lama = s != VK_NULL_HANDLE;
+            if (!set_lama) {
+                VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, nullptr, kolam_kini, 1, &set_tex};
+                if (vkAllocateDescriptorSets_(gd.device, &ai, &s) != VK_SUCCESS) { set_tersimpan.erase(ks); host_log("[gpu] descriptor habis"); break; }
+            }
+            tekstur = s;
+            for (int i = 0; i < 8 && !set_lama; i++) {
                 w[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
                 w[i].dstSet = tekstur; w[i].dstBinding = i; w[i].descriptorCount = 1;
                 w[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; w[i].pImageInfo = &ii[i];
             }
-            vkUpdateDescriptorSets_(gd.device, 8, w, 0, nullptr);
+            if (!set_lama) vkUpdateDescriptorSets_(gd.device, 8, w, 0, nullptr);
             vkCmdBindDescriptorSets_(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 1, 1, &tekstur, 0, nullptr);
         }
         if (!lalu || lalu->xf != p.xf || lalu->tev != p.tev) {
@@ -499,12 +561,10 @@ bool draw(VkCommandBuffer cmd, unsigned slot, const GxFrame &f) {
             vkCmdBindDescriptorSets_(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &ubo, 2, off);
         }
         if (!lalu || memcmp(lalu->gunting, p.gunting, sizeof p.gunting)) {
-            const VkRect2D s{{p.gunting[0] * skala, p.gunting[1] * skala}, {uint32_t(p.gunting[2] * skala), uint32_t(p.gunting[3] * skala)}};
+            const VkRect2D s = kotak(p.gunting[0], p.gunting[1], p.gunting[2], p.gunting[3]);
             vkCmdSetScissor_(cmd, 0, 1, &s);
         }
-        const VkDeviceSize vo = p.vertex;
-        vkCmdBindVertexBuffers_(cmd, 0, 1, &sl.vertex.buf, &vo);
-        vkCmdDrawIndexed_(cmd, p.jumlah, 1, p.indeks, 0, 0);
+        vkCmdDrawIndexed_(cmd, p.jumlah, 1, p.indeks, int32_t(p.vertex / f.pipa[p.pipa].stride), 0);
         lalu = &p;
     }
     tutup();
@@ -519,6 +579,7 @@ bool draw(VkCommandBuffer cmd, unsigned slot, const GxFrame &f) {
 bool gpu_init(const GpuDevice &d, int n, const char *folder_shader) {
     gd = d;
     skala = n < 1 ? 1 : n > 3 ? 3 : n;
+    skala_kini = float(skala);
     folder = folder_shader ? folder_shader : "";
     bool ok = true;
 #define LOAD(fn) if (!(fn##_ = reinterpret_cast<PFN_##fn>(d.gdpa(d.device, #fn)))) { host_log("[gpu] tidak ada %s", #fn); ok = false; }
@@ -578,10 +639,7 @@ bool gpu_init(const GpuDevice &d, int n, const char *folder_shader) {
         Dasar k(sh_svert, sh_sfrag, layout_salin, i ? pass_layar : pass_salin);
         OK(vkCreateGraphicsPipelines_(d.device, cache, 1, &k.pi, nullptr, i ? &pipa_layar : &pipa_salin));
     }
-    const VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4096 * 8}, {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 4}};
-    VkDescriptorPoolCreateInfo pc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    pc.maxSets = 4200; pc.poolSizeCount = 2; pc.pPoolSizes = ps;
-    for (VkDescriptorPool &p : pool) OK(vkCreateDescriptorPool_(d.device, &pc, nullptr, &p));
+    for (VkDescriptorPool &p : pool) if (!(p = buat_kolam(1024, 1024, 4))) return false;   // salinan EFB dan blok register
     VkPhysicalDeviceProperties sifat;
     reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(d.gipa(d.instance, "vkGetPhysicalDeviceProperties"))(d.physical, &sifat);
     ns_per_tik = sifat.limits.timestampComputeAndGraphics ? sifat.limits.timestampPeriod : 0;
@@ -662,6 +720,19 @@ void gpu_simpan_shader() {
     dicatat = true;
 }
 
+// Lama kerja GPU satu frame -> skala frame berikutnya. Hasil ukur tiba GPU_SLOTS frame kemudian, jadi tiap perubahan ditunggu dulu.
+static void atur_skala(uint64_t us) {
+    g_perf[PERF_GPU] += us;
+    if (tenang > 0) tenang--;
+    if (!bersih_akhir || skala <= 1) return;
+    static uint64_t ringan;
+    ringan = us < 11000 ? ringan + 1 : 0;
+    float baru = skala_kini;
+    if (us > 14500 && tenang <= 0) { baru = std::max(1.0f, skala_kini * sqrtf(12500.0f / float(us))); tenang = GPU_SLOTS + 2; }
+    else if (ringan >= 45 && tenang <= 0) { baru = std::min(float(skala), skala_kini + 0.125f); tenang = GPU_SLOTS + 2; }
+    g_skala_terendah = std::min(g_skala_terendah, baru);
+    skala_kini = baru;
+}
 bool gpu_record(VkCommandBuffer cmd, unsigned slot, VkImage target, VkExtent2D ext, const GxFrame *frame) {
     if (!ready || slot >= GPU_SLOTS) return false;
     tick++;
@@ -670,7 +741,7 @@ bool gpu_record(VkCommandBuffer cmd, unsigned slot, VkImage target, VkExtent2D e
         if (waktu_ada[slot]) {
             uint64_t t[2];
             if (vkGetQueryPoolResults_(gd.device, waktu, 2 * slot, 2, sizeof t, t, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS && t[1] > t[0])
-                g_perf[PERF_GPU] += uint64_t(double(t[1] - t[0]) * ns_per_tik / 1000.0);
+                atur_skala(uint64_t(double(t[1] - t[0]) * ns_per_tik / 1000.0));
         }
         waktu_ada[slot] = true;
         vkCmdResetQueryPool_(cmd, waktu, 2 * slot, 2);

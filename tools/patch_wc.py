@@ -62,9 +62,8 @@ inline bool bas_ram(uint32_t a) {
 #ifdef BAS_LAMBAT
     return false;
 #else
-    // bit teratas 10 (0x80000000-0xBFFFFFFF): a + a meluap sebagai bilangan bertanda. Dua instruksi, tanpa konstanta
-    int32_t buang;
-    return __builtin_sadd_overflow(static_cast<int32_t>(a), static_cast<int32_t>(a), &buang);
+    // 0x80000000-0xBFFFFFFF saja; penunjuk rusak (misalnya 0x40000042) harus sampai ke jalur lambat, bukan menghentikan game
+    return static_cast<int32_t>(a) < static_cast<int32_t>(0xC0000000u);
 #endif
 }
 

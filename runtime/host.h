@@ -12,11 +12,13 @@ int guest_load_dol(const char *path);
 int guest_load_fst(const char *fstPath, const char *gameDir);   /* sesudah load_dol */
 void guest_run(void);
 void guest_idle_tick(void);                               /* retrace saat penjadwal menganggur */
+void guest_jejak(void);
 void guest_status(void);                                  /* tulis posisi terakhir ke log */
 
 /* pengukur waktu (mikrodetik, akumulasi): siapkan vertex/tekstur, rekam perintah GPU, baca disc, menunggu retrace */
 enum { PERF_DRAW, PERF_SHOW, PERF_DISC, PERF_WAIT, PERF_AUDIO, PERF_GXWAIT, PERF_GPU, PERF_N };
 extern uint64_t g_perf[PERF_N];
+extern float g_skala_terendah;                 // skala gambar terendah sejak laporan terakhir (gpu.cpp)
 uint64_t host_us(void);
 
 /* keluaran suara: stereo 16-bit 32 kHz */

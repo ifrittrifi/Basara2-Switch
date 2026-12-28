@@ -43,6 +43,8 @@ void __libnx_exception_handler(ThreadExceptionDump *d) {
     host_log("[crash] tipe=0x%X pc=0x%lX lr=0x%lX far=0x%lX basis=%p", d->error_desc, d->pc.x, d->lr.x, d->far.x, (void *)&host_log);
     guest_status();
     log_kirim();
+    guest_jejak();
+    log_kirim();
     svcExitProcess();
 }
 }
@@ -234,7 +236,8 @@ int main(int, char **) {
                 diambil = tick + 1;
             }
             if (tick % 300 == 0 && tick <= 36000) {
-                host_log("[irama] 1x=%u 2x=%u 3x=%u 4x+=%u", irama[0], irama[1], irama[2], irama[3]);
+                host_log("[irama] 1x=%u 2x=%u 3x=%u 4x+=%u skala terendah=%.2f", irama[0], irama[1], irama[2], irama[3], g_skala_terendah);
+                g_skala_terendah = 9;
                 irama[0] = irama[1] = irama[2] = irama[3] = 0;
             }
             const uint64_t t0 = host_us();

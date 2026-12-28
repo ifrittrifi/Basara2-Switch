@@ -1,5 +1,6 @@
 // Tekstur GX: decode, cache, dan salinan EFB. Disertakan dari gx.cpp.
-uint16_t tlut[1024 * 16];
+uint16_t tlut[1024 * 16];           // seperti di memori game (big endian); dibalik saat dipakai
+uint32_t tlut_versi;                // naik bila isi palet berubah
 uint32_t frame_no = 1;
 uint64_t next_id = 1;
 
@@ -9,7 +10,11 @@ uint32_t rgba(uint32_t r, uint32_t g, uint32_t b, uint32_t a) { return r | (g <<
 void load_tlut(uint32_t data) {
     const uint32_t at = (data & 0x3FF) * 16, count = ((data >> 10) & 0x7FF) * 16;
     const uint8_t *p = phys((bpreg[0x64] & 0xFFFFFF) << 5, count * 2);
-    for (uint32_t i = 0; p && i < count && at + i < 1024 * 16; i++) tlut[at + i] = be16(p + 2 * i);
+    if (!p) return;
+    const size_t muat = 2 * std::min<uint32_t>(count, 1024 * 16 - at);
+    if (!memcmp(tlut + at, p, muat)) return;
+    memcpy(tlut + at, p, muat);
+    tlut_versi++;
 }
 uint32_t c565(uint32_t v) {
     const uint32_t r = v >> 11, g = (v >> 5) & 63, b = v & 31;
@@ -89,7 +94,7 @@ template <int W, int H, int N, class F> void urai(const uint8_t *src, int w, int
 void decode(const uint8_t *src, uint32_t fmt, int w, int h, uint32_t tlutreg, uint32_t *out) {
     const uint32_t tl = (tlutreg & 0x3FF) * 16, tf = (tlutreg >> 10) & 3;
     auto lut = [&](uint32_t i) {
-        const uint32_t v = tlut[(tl + i) % (1024 * 16)];
+        const uint32_t v = __builtin_bswap16(tlut[(tl + i) % (1024 * 16)]);
         return tf == 0 ? rgba(v & 255, v & 255, v & 255, v >> 8) : tf == 1 ? c565(v) : c5a3(v);
     };
     uint32_t pal[256];   // palet dihitung sekali, bukan tiap piksel
@@ -181,7 +186,14 @@ std::shared_ptr<const GxTexture> texture_cari(uint32_t map) {
         const int maks = int(((mode1 >> 8) & 255) + 15) / 16;
         while (tingkat <= maks && ((w >> tingkat) || (h >> tingkat))) tingkat++;
     }
-    const std::pair<uint64_t, uint64_t> key{uint64_t(addr) << 32 | (info & 0xFFFFFF), uint64_t(tingkat) << 32 | (indexed ? tl & 0xFFFFF : 0)};
+    // Isi palet ikut menentukan: satu gambar bisa dipakai bergantian dengan beberapa palet, tiap pasangan disimpan sendiri
+    uint32_t sidik_palet = 0;
+    if (indexed) {
+        const uint32_t at = (tl & 0x3FF) * 16, n = fmt == 8 ? 16 : fmt == 9 ? 256 : 16384;
+        const uint64_t h = hash_bytes(tl >> 10 & 3, reinterpret_cast<const uint8_t *>(tlut + at), 2 * std::min<uint32_t>(n, 1024 * 16 - at));
+        sidik_palet = uint32_t(h ^ h >> 32);
+    }
+    const std::pair<uint64_t, uint64_t> key{uint64_t(addr) << 32 | (info & 0xFFFFFF), uint64_t(tingkat) << 32 | sidik_palet};
     Cached &c = textures[key];
     if (c.checked == frame_no) return c.tex;
     c.checked = frame_no;
@@ -190,24 +202,19 @@ std::shared_ptr<const GxTexture> texture_cari(uint32_t map) {
     const uint8_t *src = phys(addr, bytes);
     if (!src) { c.tex.reset(); return nullptr; }
     // Tekstur yang sudah lama tidak berubah cukup diperiksa seperempatnya; seluruhnya tiap 8 frame.
-    // Yang sudah 256 kali tetap cukup seperenam belasnya (pemeriksaan utuh tiap 8 frame tidak berubah).
-    const uint32_t langkah = c.tetap >= 256 ? 1024 : 256;
+    // Yang sudah 40 kali tetap cukup seperenam belasnya (pemeriksaan utuh tiap 8 frame tidak berubah).
+    const uint32_t langkah = c.tetap >= 40 ? 1024 : 256;
     uint64_t contoh = 0xCBF29CE484222325ull;
     if (fmt != 10 && bytes >= 4096) {
-        if (indexed)   // palet kecil selalu diperiksa utuh
-            contoh = hash_bytes(contoh, reinterpret_cast<const uint8_t *>(tlut + (tl & 0x3FF) * 16), fmt == 8 ? 32 : 2 * std::min<uint32_t>(256, 1024 * 16 - (tl & 0x3FF) * 16));
         for (uint32_t i = 0; i + 64 <= bytes; i += langkah) contoh = hash_bytes(contoh, src + i, 64);
         if (c.tex && c.tetap >= 16 && langkah == c.langkah && contoh == c.contoh && ((frame_no + (addr >> 12)) & 7)) return c.tex;
     }
     c.contoh = contoh; c.langkah = langkah;
     uint64_t hash = hash_bytes(0xCBF29CE484222325ull, src, bytes);
-    if (indexed) {
-        const uint32_t at = (tl & 0x3FF) * 16, n = fmt == 8 ? 16 : fmt == 9 ? 256 : 16384;
-        hash = hash_bytes(hash, reinterpret_cast<const uint8_t *>(tlut + at), 2 * std::min<uint32_t>(n, 1024 * 16 - at));
-    }
     if (c.tex && hash == c.hash) { c.tetap++; return c.tex; }
     c.tetap = 0;
     c.hash = hash;
+    const uint64_t t0 = host_us();
     auto t = std::make_shared<GxTexture>();
     t->id = next_id++;
     t->w = w; t->h = h; t->tingkat = tingkat; t->alamat = addr; t->format = fmt;
@@ -226,26 +233,28 @@ std::shared_ptr<const GxTexture> texture_cari(uint32_t map) {
         out += isi(i);
     }
     c.tex = t;
+    g_lonjak.tekstur += host_us() - t0;
+    g_lonjak.n_tekstur++;
     return c.tex;
 }
 // Register yang sama dalam satu frame = tekstur yang sama. Pemiliknya dicatat di frame (GxFrame::tekstur), sehingga
 // perintah gambar cukup menyimpan penunjuk biasa tanpa hitungan pemakaian atomik.
 void tahan_tekstur(std::shared_ptr<const GxTexture> t);
 const GxTexture *texture(uint32_t map) {
-    static struct { uint64_t a, b; uint32_t c, frame; const GxTexture *t; } memo[256];
+    static struct { uint64_t a, b; uint32_t c, frame, palet; const GxTexture *t; } memo[256];
     const uint64_t a = uint64_t(tex_reg(0x94, map)) << 32 | tex_reg(0x88, map), b = uint64_t(tex_reg(0x98, map)) << 32 | tex_reg(0x84, map);
     const uint32_t c = tex_reg(0x80, map);
     auto &m = memo[((a ^ b * 31) * 0x9E3779B97F4A7C15ull ^ uint64_t(c) << 56) >> 56];
-    if (m.frame == frame_no && m.a == a && m.b == b && m.c == c) return m.t;
+    if (m.frame == frame_no && m.a == a && m.b == b && m.c == c && m.palet == tlut_versi) return m.t;
     std::shared_ptr<const GxTexture> t = texture_cari(map);
-    m = {a, b, c, frame_no, t.get()};
+    m = {a, b, c, frame_no, tlut_versi, t.get()};
     if (t) tahan_tekstur(std::move(t));
     return m.t;
 }
 void tex_rapikan() {   // buang tekstur yang 300 frame tidak dipakai
-    if (frame_no % 64) return;
+    if (frame_no % 64 != 32) return;
     for (auto it = textures.begin(); it != textures.end();)
-        it = frame_no - it->second.checked > 300 ? textures.erase(it) : std::next(it);
+        it = frame_no - it->second.checked > (it->first.second & 0xFFFFFFFF ? 120u : 300u) ? textures.erase(it) : std::next(it);
 }
 uint32_t sampler_bits(uint32_t map) {
     const uint32_t m0 = tex_reg(0x80, map), m1 = tex_reg(0x84, map);
