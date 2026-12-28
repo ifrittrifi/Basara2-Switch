@@ -40,6 +40,10 @@ extern "C" int guest_load_fst(const char *fstPath, const char *gameDir) {
     MemoryInline::Write32Slow(0x80000034, at);      // arena hi
     MemoryInline::Write32Slow(0x80000038, at);      // lokasi FST
     MemoryInline::Write32Slow(0x8000003C, size);
+    // Mode Tournament memakai tabel ruang memori sendiri (804C4660). Ruang nomor 10 hanya 1500 KB, tidak cukup untuk
+    // tekstur terjemahan: pemuat babak (80277EF8) tidak memeriksa hasilnya dan memuat berkas ke alamat 0. Di mode itu
+    // 5500 KB di awal MEM2 (900C4800..90623800) memang disediakan bersama menu dan sisanya menganggur.
+    if (MemoryInline::Read32Slow(0x804C4660u + 10 * 16) == 0x177000u) MemoryInline::Write32Slow(0x804C4660u + 10 * 16, 0x546000u);
     host_log("[dvd] FST dimuat: %zu file di 0x%08X", g_disc.size(), at);
     return 0;
 }

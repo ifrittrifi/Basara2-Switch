@@ -156,6 +156,7 @@ void sim_tumpukan(const char *);
 #include "pad.inc"
 #include "vi.inc"
 #include "kulit.inc"
+#include "kompres.inc"
 #include "hooks.inc"
 
 extern "C" void guest_run(void) {

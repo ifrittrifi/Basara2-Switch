@@ -127,3 +127,35 @@ ASLI(8024F05C)
 extern "C" void __wrap_func_8024F05C(CpuContext *c) { const AiJenderal ai(c->gpr[3]); cheat_jenderal(c->gpr[3]); __real_func_8024F05C(c); }
 ASLI(8024E91C)
 extern "C" void __wrap_func_8024E91C(CpuContext *c) { const AiJenderal ai(c->gpr[3]); __real_func_8024E91C(c); }
+// ruang memori game habis: pemanggilnya sering tidak memeriksa, jadi dicatat agar sebabnya terlihat di log
+ASLI(80168378)
+extern "C" void __wrap_func_80168378(CpuContext *c) {
+    const uint32_t n = c->gpr[4], ruang = c->gpr[5], lr = c->lr;
+    __real_func_80168378(c);
+    static int kali;
+    if (!c->gpr[3] && kali++ < 40) host_log("[memori] ruang %u penuh: minta %u byte, lr=0x%08X", ruang, n, lr);
+}
+// pembuka kompresi berkas (kompres.inc)
+ASLI(803543B0)
+extern "C" void __wrap_func_803543B0(CpuContext *c) {
+#ifdef UJI_KOMPRES
+    // simulasi: jalankan keduanya dan bandingkan isi hasilnya
+    const CpuContext awal = *c;
+    const uint32_t s = c->gpr[3], o = c->gpr[4], n = c->gpr[5], rc = MemoryInline::Read32Slow(s + 12);
+    const uint32_t m = MemoryInline::Read32Slow(kMasukan), a = MemoryInline::Read32Slow(rc), b = MemoryInline::Read32Slow(rc + 4);
+    const uint64_t t0 = host_us();
+    const bool ok = kompres_buka(c, s, o, n);
+    const uint64_t t1 = host_us();
+    const uint32_t m2 = MemoryInline::Read32Slow(kMasukan);
+    const uint8_t *p = guest_ptr(o, n);
+    const std::vector<uint8_t> h(p, p + n);
+    const uint32_t r = c->gpr[3];
+    *c = awal;
+    MemoryInline::Write32Slow(kMasukan, m); MemoryInline::Write32Slow(rc, a); MemoryInline::Write32Slow(rc + 4, b);
+    const uint64_t t2 = host_us();
+    __real_func_803543B0(c);
+    host_log("[kompres] %u byte ok=%d isi=%s masukan=%s r3=%s baru=%llu asli=%llu us", n, ok, std::memcmp(p, h.data(), n) ? "BEDA" : "sama", m2 == MemoryInline::Read32Slow(kMasukan) ? "sama" : "BEDA", r == c->gpr[3] ? "sama" : "BEDA", (unsigned long long)(t1 - t0), (unsigned long long)(host_us() - t2));
+#else
+    if (!kompres_buka(c, c->gpr[3], c->gpr[4], c->gpr[5])) __real_func_803543B0(c);
+#endif
+}

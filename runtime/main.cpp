@@ -82,6 +82,7 @@ static void audio_thread(void *) {
     }
     u32 pos = 0;   // posisi pecahan (16.16) untuk 32 kHz -> 48 kHz
     bool playing = false;   // sesudah kehabisan, tunggu cadangan 60 ms agar tidak putus-putus kecil
+    int gema[2] = {}, naik = 0;   // saat putus suara diredam halus dan dimulai lagi perlahan, supaya tidak berbunyi "krek"
     for (;;) {
         AudioOutBuffer *done = NULL;
         u32 n = 0;
@@ -92,11 +93,17 @@ static void audio_thread(void *) {
             if (!playing && g_ringW - g_ringR >= 1920) playing = true;
             if (playing && g_ringW - g_ringR < 2) { playing = false; g_underrun++; }
             const bool have = playing;
-            for (int k = 0; k < 2; k++) {
-                const int a = have ? g_ring[g_ringR % SUARA_CINCIN][k] : 0, b = have ? g_ring[(g_ringR + 1) % SUARA_CINCIN][k] : 0;
-                out[i * 2 + k] = a + (((b - a) * (int)(pos >> 1)) >> 15);
+            if (!have) {
+                for (int k = 0; k < 2; k++) { gema[k] = gema[k] * 127 / 128; out[i * 2 + k] = (int16_t)gema[k]; }
+                naik = 0;
+                continue;
             }
-            if (!have) continue;
+            if (naik < 512) naik++;
+            for (int k = 0; k < 2; k++) {
+                const int a = g_ring[g_ringR % SUARA_CINCIN][k], b = g_ring[(g_ringR + 1) % SUARA_CINCIN][k];
+                gema[k] = (a + (((b - a) * (int)(pos >> 1)) >> 15)) * naik / 512;
+                out[i * 2 + k] = (int16_t)gema[k];
+            }
             pos += 43691;   // 32000 / 48000
             g_ringR += pos >> 16;
             pos &= 0xFFFF;

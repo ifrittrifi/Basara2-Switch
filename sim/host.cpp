@@ -117,6 +117,57 @@ void sim_ganti(const char *path, FILE *f, uint64_t at, uint8_t *buf, uint32_t n)
     const bool data = !strcmp(path, "/linkData.afs");
     const Arsip &a = it->second;
     auto lengkap = [&](size_t i) { for (const auto &r : a.ada) if (r.first <= a.isi[i].first && uint64_t(a.isi[i].first) + a.isi[i].second <= r.second) return true; return false; };
+    if (data) {
+        // susunan semu: berkas yang kurang diganti berkas berpola nama sama yang ada, ukurannya ikut. CRI menghitung letak
+        // berkas dari jumlah ukuran, jadi seluruh letak dihitung ulang dan tiap bacaan dipetakan ke berkas aslinya.
+        struct Semu { uint64_t o; uint32_t z; int k; };
+        static std::vector<Semu> semu;
+        if (semu.empty()) {
+            auto pola = [](const std::string &m) { std::string r; for (char c : m) { if (isdigit((unsigned char)c)) c = '#'; if (c != '#' || r.empty() || r.back() != '#') r += c; } return r; };
+            std::map<std::string, std::vector<int>> ada;
+            for (size_t k = 0; k < a.isi.size() && k < a.nama.size(); k++) if (a.isi[k].second && lengkap(k)) { ada[pola(a.nama[k])].push_back(int(k)); const size_t t = a.nama[k].find('.'); if (t != std::string::npos && a.nama[k].size() > t + 2) ada[a.nama[k].substr(t)].push_back(int(k)); }
+            uint64_t o = a.isi[0].first;
+            for (size_t k = 0; k < a.isi.size(); k++) {
+                int r = int(k);
+                if (a.isi[k].second && k < a.nama.size() && !lengkap(k)) {
+                    auto v = ada[pola(a.nama[k])];
+                    if (const size_t t = a.nama[k].find('.'); v.empty() && t != std::string::npos && a.nama[k].size() > t + 2) v = ada[a.nama[k].substr(t)];
+                    int t = -1;
+                    for (int c : v) if (t < 0 || std::abs(c - int(k)) < std::abs(t - int(k))) t = c;
+                    if (t >= 0) r = t;
+                }
+                // stage turnamen (067) tidak lengkap: semua berkas stage-nya diambil dari satu stage lain yang lengkap
+                const std::string &m = a.nama[k];
+                if (const size_t t = m.find("067."); t != std::string::npos && !lengkap(k) && (m.rfind("st067.s", 0) == 0 || m.rfind("r067.", 0) == 0 || m.rfind("est067.", 0) == 0)) {
+                    const std::string g = m.substr(0, t) + "050" + m.substr(t + 3);
+                    for (size_t q = 0; q < a.nama.size(); q++) if (a.nama[q] == g && lengkap(q)) r = int(q);
+                }
+                semu.push_back({o, a.isi[r].second, r});
+                o += (uint64_t(a.isi[r].second) + 2047) & ~2047ull;
+            }
+        }
+        for (uint32_t w = 0; w < n; w++) {
+            const uint64_t x = at + w;
+            if (x >= 8 && x < 8 + semu.size() * 8) { const Semu &e = semu[(x - 8) / 8]; const int b = (x - 8) % 8; buf[w] = uint8_t((b < 4 ? uint32_t(e.o) : e.z) >> (b % 4 * 8)); }
+        }
+        auto it2 = std::upper_bound(semu.begin(), semu.end(), at + n - 1, [](uint64_t x, const Semu &e) { return x < e.o; });
+        if (at >= semu[0].o) {
+            memset(buf, 0, n);
+            while (it2 != semu.begin()) {
+                --it2;
+                const Semu &e = *it2;
+                if (e.o + ((uint64_t(e.z) + 2047) & ~2047ull) <= at && e.z) break;
+                const uint64_t b = std::max<uint64_t>(e.o, at), z = std::min<uint64_t>(e.o + e.z, at + n);
+                if (b < z) {
+                    (void)!pread(fileno(f), buf + (b - at), z - b, off_t(a.isi[e.k].first + (b - e.o)));
+                    static std::map<int, int> kali;
+                    const int i = int(&e - &semu[0]);
+                    if (kali[i]++ < 1) host_log("[isi] %d %s <- %d %s%s ukuran=%u", i, a.nama[i].c_str(), e.k, a.nama[e.k].c_str(), lengkap(e.k) ? "" : " KOSONG", e.z);
+                }
+            }
+        }
+        return;
+    }
     for (size_t i = 0; i < a.isi.size(); i++) {
         const auto [o, z] = a.isi[i];
         if (!z || at >= uint64_t(o) + z || at + n <= o) continue;

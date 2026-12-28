@@ -6,6 +6,7 @@
 extern "C" void func_80362C48(CpuContext *);   // SelectThread
 
 static uint64_t g_retraceNanti;   // jadwal retrace berikutnya
+static uint64_t g_muatSampai;     // sedang memuat berkas: cadangan suara diperbesar
 static bool g_dalamSela;          // sedang di dalam "interupsi": tidak saling menyela
 
 static void retrace(CpuContext *c) {
@@ -37,9 +38,9 @@ static void layani(CpuContext *c, bool tidur) {
     while (delivered < 8 && (dvd_deliver(c) || nand_deliver(c))) delivered++;
     if (delivered && host_us() < g_retraceNanti) return;
     const uint64_t now = host_us();
-    // suara mengikuti pemutarnya: frame AX dibuat selama cadangan belum 100 ms. Satu panggilan
+    // suara mengikuti pemutarnya: frame AX dibuat selama cadangan belum 100 ms (200 ms selagi memuat berkas). Satu panggilan
     // hanya satu frame, agar thread suara yang dibangunkan sempat bekerja sebelum frame berikutnya
-    const bool need_audio = ax_ready() && host_audio_level() < 3200;
+    const bool need_audio = ax_ready() && host_audio_level() < (now < g_muatSampai ? 6400 : 3200);
     if (!g_retraceNanti) g_retraceNanti = now;
     if (now < g_retraceNanti) {
         if (need_audio) { suara_frame(c); return; }
