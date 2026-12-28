@@ -125,7 +125,7 @@ void cheat_agresif() {
     if (MemoryInline::ReadFloat32Slow(0x8051B9C4) < 3.1415927f) MemoryInline::WriteFloat32Slow(0x8051B9C4, 3.1415927f);
 }
 // Prajurit musuh di dalam jarak kejar: selalu dapat giliran maju (+0x644 bit 1), berhenti di jarak menyerang (+0x624), dan
-// jeda 2-5 detik sesudah menyerang (+0x518) dihapus. Larangan menyerang bersamaan (8051BE2F, dinyalakan 800EA28C selama ada
+// jeda 2-5 detik sesudah menyerang (+0x518, dikurangi tiap frame di 8012C934) menjadi 1 detik, dihitung sejak serangannya selesai. Larangan menyerang bersamaan (8051BE2F, dinyalakan 800EA28C selama ada
 // satu prajurit yang sedang menyerang) dibuka. Syarat "sudah melihat pemain" (+0x77C bit 0) tetap milik game.
 void cheat_prajurit(uint32_t p) {
     if (config().aggressive_enemy != 2 || (c8(p + 1288) & 1)) return;       // 1 dan 3 = pihak pemain
@@ -134,15 +134,16 @@ void cheat_prajurit(uint32_t p) {
     if (!(MemoryInline::ReadFloat32Slow(p + 1548) < MemoryInline::ReadFloat32Slow(tabel + 20))) return;
     t8(p + 1605, c8(p + 1605) | 2);
     t32(p + 1572, c32(tabel + 16));
-    t8(p + 1304, 0); t8(p + 1305, 0);
+    const int jeda = int16_t(c8(p + 1304) << 8 | c8(p + 1305));
+    if (jeda > 60 || (c32(p + 1920) & 16)) { t8(p + 1304, 0); t8(p + 1305, 60); }   // +0x780 bit 4 = sedang menyerang
     t8(0x8051BE2F, 0);
 }
-// Jenderal musuh: sesudah satu rangkaian serangan selesai, naskahnya menunggu +8 frame (80138908). Dalam jarak 250 (jarak kejar
-// prajurit pedang) sisanya dijadikan 1 frame, cara yang sama dipakai game di 80137934.
+// Jenderal musuh: sesudah satu rangkaian serangan selesai, naskahnya menunggu +8 frame (80138908). Aslinya
+// umumnya di bawah 1 detik; yang lebih lama dipotong menjadi 1 detik.
 void cheat_jenderal(uint32_t p) {
     if (config().aggressive_enemy != 2 || (c8(p + 1288) & 1) || !(c32(p + 1916) & 1)) return;
     const uint32_t naskah = c32(p + 1800);
-    if (naskah && MemoryInline::ReadFloat32Slow(p + 1548) < 250.0f && (c8(naskah + 8) || c8(naskah + 9) > 1)) { t8(naskah + 8, 0); t8(naskah + 9, 1); }
+    if (naskah && (c8(naskah + 8) << 8 | c8(naskah + 9)) > 60) { t8(naskah + 8, 0); t8(naskah + 9, 60); }
 }
 // AI jenderal musuh (+0x508 = 0 atau 2) membaca tingkat kesulitan untuk peluang balasan, kecepatan serangan, jurus basara, dan
 // Hero Time. Selama fungsi AI itu berjalan, tingkat kesulitan dilaporkan Ultimate; hitungan nyawa dan damage tidak ikut.

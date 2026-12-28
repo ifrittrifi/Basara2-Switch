@@ -8,7 +8,7 @@
 static const char kGold[] = "# gold: isi nominal 1 - 9999999, dipasang tiap game dibuka atau save dimuat; false = mati\ngold = false\n";
 static const char kAgresif[] =
     "# aggressive_enemy: false = mati; aggressive = musuh dan bos lebih sering menyerang; extreme = begitu pemain masuk\n"
-    "# jarak kejar musuh, musuh langsung menyerang tanpa jeda dan tanpa giliran. Nyawa dan damage musuh tidak berubah\n"
+    "# jarak kejar musuh, musuh langsung maju menyerang tanpa menunggu giliran, jeda 1 detik. Nyawa dan damage musuh tidak berubah\n"
     "aggressive_enemy = false\n";
 static const char kCheat[] =
     "\n[cheat]\n"
