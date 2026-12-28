@@ -198,11 +198,11 @@ void sim_ganti(const char *path, FILE *f, uint64_t at, uint8_t *buf, uint32_t n)
 void profil_mulai(); void profil_tulis();   // profil_sim.cpp
 // ---- skrip tombol ----
 static volatile uint32_t g_tombol;
-static volatile float g_stik[2];
+static volatile float g_stik[2], g_kanan[2];
 static pthread_mutex_t g_potretLock = PTHREAD_MUTEX_INITIALIZER;
 static std::string g_potret;        // nama berkas yang diminta
 static volatile sig_atomic_t g_done;
-extern "C" void host_pad_get(HostPad *out) { *out = HostPad{}; out->buttons = g_tombol; out->lx = g_stik[0]; out->ly = g_stik[1]; }
+extern "C" void host_pad_get(HostPad *out) { *out = HostPad{}; out->buttons = g_tombol; out->lx = g_stik[0]; out->ly = g_stik[1]; out->rx = g_kanan[0]; out->ry = g_kanan[1]; }
 
 static uint32_t word(uint32_t a) {
     const uint8_t *p = guest_ptr(a, 4);
@@ -229,6 +229,7 @@ static void *skrip_thread(void *path) {
         else if (sscanf(b, " wait %ld", &a) == 1) ms(a);
         else if (float x, y; sscanf(b, " stik %f %f %ld", &x, &y, &a) == 3) { g_stik[0] = x; g_stik[1] = y; ms(a); g_stik[0] = g_stik[1] = 0; }
         else if (sscanf(b, " tahan %99s", w) == 1) g_tombol = tombol(w);   // sampai press/tahan berikutnya
+        else if (float x, y; sscanf(b, " kanan %f %f", &x, &y) == 2) { g_kanan[0] = x; g_kanan[1] = y; }
         else if (float x, y; sscanf(b, " arah %f %f", &x, &y) == 2) { g_stik[0] = x; g_stik[1] = y; }
         else if (sscanf(b, " poke %lx %lx", &a, &c) == 2) poke(uint32_t(a), uint32_t(c));
         else if (sscanf(b, " potret %99s", w) == 1) {

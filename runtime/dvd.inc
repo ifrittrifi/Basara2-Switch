@@ -44,6 +44,9 @@ extern "C" int guest_load_fst(const char *fstPath, const char *gameDir) {
     // tekstur terjemahan: pemuat babak (80277EF8) tidak memeriksa hasilnya dan memuat berkas ke alamat 0. Di mode itu
     // 5500 KB di awal MEM2 (900C4800..90623800) memang disediakan bersama menu dan sisanya menganggur.
     if (MemoryInline::Read32Slow(0x804C4660u + 10 * 16) == 0x177000u) MemoryInline::Write32Slow(0x804C4660u + 10 * 16, 0x546000u);
+    // Tabel per karakter: boleh tidaknya kamera diputar dengan stik saat ultimate (dibaca 800510FC). Aslinya tujuh karakter,
+    // antara lain Tadakatsu, dikunci; di sini semuanya boleh.
+    for (uint32_t i = 0; i < 32; i++) MemoryInline::Write32Slow(0x804AD1C0u + i * 4, 1);
     host_log("[dvd] FST dimuat: %zu file di 0x%08X", g_disc.size(), at);
     return 0;
 }
