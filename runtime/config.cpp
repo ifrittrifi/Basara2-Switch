@@ -6,13 +6,15 @@
 #include <string.h>
 
 static const char kGold[] = "# gold: isi nominal 1 - 9999999, dipasang tiap game dibuka atau save dimuat; false = mati\ngold = false\n";
+static const char kAgresif[] =
+    "# aggressive_enemy: false = mati; aggressive = musuh dan bos lebih sering menyerang; extreme = begitu pemain masuk\n"
+    "# jarak kejar musuh, musuh langsung menyerang tanpa jeda dan tanpa giliran. Nyawa dan damage musuh tidak berubah\n"
+    "aggressive_enemy = false\n";
 static const char kCheat[] =
     "\n[cheat]\n"
     "# regen: persen dari nilai maksimum yang diisi tiap 1 detik, misalnya 10 = 10%; false = mati\n"
     "# regen_rage = stok Hero Time (lingkaran di kiri wajah)\n"
     "regen_health = false\nregen_musou = false\nregen_rage = false\n"
-    "# musuh dan bos lebih sering menyerang (true / false). Nyawa dan damage musuh tidak berubah\n"
-    "aggressive_enemy = false\n"
     "# true / false. Menjadi permanen bila game disimpan\n"
     "unlock_all_equipment = false\nunlock_all_stage = false\nunlock_all_costume = false\n"
     "all_character_max = false\nall_weapon_max = false\n";
@@ -20,9 +22,34 @@ static const char kCheat[] =
 static bool ya(const char *v) { return !strcmp(v, "1") || !strcmp(v, "true"); }
 static double persen(const char *v) { return std::clamp(atof(v), 0.0, 100.0); }   // "false" = 0
 
+// Penjelasan aggressive_enemy versi lama (true / false) di config.ini yang sudah ada diganti; true menjadi aggressive
+static void perbarui(const std::string &path) {
+    std::string isi;
+    if (FILE *f = fopen(path.c_str(), "r")) {
+        char b[512];
+        for (size_t n; (n = fread(b, 1, sizeof b, f)) > 0;) isi.append(b, n);
+        fclose(f);
+    }
+    const size_t awal = isi.find("# musuh dan bos lebih sering menyerang (true / false)");
+    const size_t kunci = awal == std::string::npos ? awal : isi.find("aggressive_enemy", awal);
+    if (kunci == std::string::npos) return;
+    const size_t akhir = std::min(isi.find('\n', kunci), isi.size());
+    const std::string baris = isi.substr(kunci, akhir - kunci), baru = std::string(kAgresif, sizeof kAgresif - 1 - sizeof "false");
+    const size_t sama = baris.find('=');
+    std::string nilai = sama == std::string::npos ? " false" : baris.substr(sama + 1);
+    if (const size_t t = nilai.find("true"); t != std::string::npos) nilai.replace(t, 4, "aggressive");
+    while (!nilai.empty() && nilai[0] == ' ') nilai.erase(0, 1);
+    isi.replace(awal, akhir - awal, baru + nilai);
+    if (FILE *f = fopen((path + ".baru").c_str(), "w")) {
+        const bool utuh = fwrite(isi.data(), 1, isi.size(), f) == isi.size();
+        if (!fclose(f) && utuh) { remove(path.c_str()); rename((path + ".baru").c_str(), path.c_str()); }
+    }
+}
+
 static Config muat() {
     Config c;
     const std::string path = bas_path("config.ini");
+    perbarui(path);
     if (FILE *f = fopen(path.c_str(), "r")) {
         char b[256], k[64], v[64];
         bool ada = false, agresif = false, gold = false;
@@ -35,7 +62,7 @@ static Config muat() {
             else if (!strcmp(k, "regen_musou")) c.regen_musou = persen(v);
             else if (!strcmp(k, "regen_rage")) c.regen_rage = persen(v);
             else if (!strcmp(k, "gold")) { c.gold = int(std::clamp(atof(v), 0.0, 9999999.0)); gold = true; }   // "false" = 0
-            else if (!strcmp(k, "aggressive_enemy")) { c.aggressive_enemy = ya(v); agresif = true; }
+            else if (!strcmp(k, "aggressive_enemy")) { c.aggressive_enemy = !strcmp(v, "extreme") ? 2 : ya(v) || !strcmp(v, "aggressive"); agresif = true; }   // true = nilai versi lama
             else if (!strcmp(k, "unlock_all_equipment")) c.unlock_equipment = ya(v);
             else if (!strcmp(k, "unlock_all_stage")) c.unlock_stage = ya(v);
             else if (!strcmp(k, "unlock_all_costume")) c.unlock_costume = ya(v);
@@ -45,13 +72,11 @@ static Config muat() {
         fclose(f);
         if (!gold && (f = fopen(path.c_str(), "a"))) { fprintf(f, ada ? "\n%s" : "\n[cheat]\n%s", kGold); fclose(f); }
         if (!ada && (f = fopen(path.c_str(), "a"))) { fputs(kCheat, f); fclose(f); }   // config.ini versi lama
-        else if (!agresif && (f = fopen(path.c_str(), "a"))) {
-            fputs("\n# musuh dan bos lebih sering menyerang (true / false). Nyawa dan damage musuh tidak berubah\naggressive_enemy = false\n", f);
-            fclose(f);
-        }
+        if (!agresif && (f = fopen(path.c_str(), "a"))) { fprintf(f, "\n%s", kAgresif); fclose(f); }
     } else if ((f = fopen(path.c_str(), "w"))) {
         fprintf(f, "[video]\n# 1 = asli Wii (paling ringan), 2 = 2x (bawaan), 3 = 3x, 0 = ikut layar (2 handheld, 3 dock)\nresolution = %d\n", c.resolusi);
         fputs(kCheat, f);
+        fputs(kAgresif, f);
         fputs(kGold, f);
         fclose(f);
     }

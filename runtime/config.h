@@ -17,7 +17,7 @@ struct Config {
     // cheat: persen dari nilai maksimum per detik, 0 = mati
     double regen_health = 0, regen_musou = 0, regen_rage = 0;
     int gold = 0;                    // 0 = mati
-    bool aggressive_enemy = false;
+    int aggressive_enemy = 0;               // 0 = mati, 1 = aggressive, 2 = extreme
     bool unlock_equipment = false, unlock_stage = false, unlock_costume = false, character_max = false, weapon_max = false;
 };
 const Config &config();             // dibaca sekali

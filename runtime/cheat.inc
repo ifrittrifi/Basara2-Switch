@@ -114,12 +114,35 @@ void cheat_data() {
 //   8051B9BE tambahan peluang mendekat (dari 10), 8051B9C4 sudut serang di sekitar pemain (radian),
 //   8051BE25 tambahan jatah penyerang serentak, 8051BE2E jeda antarserangan (frame).
 // Dipakai angka yang sama dengan tahap 7200 frame milik game. Terukur di stage 2, pemain diam 32 detik: damage 4716 -> 16244.
+// Mode extreme memakai jarak milik game sendiri, dari tabel tiap jenis prajurit (+0x620, dipasang 800EA3B8):
+//   +16 jarak menyerang (15-300), +20 jarak kejar (150-500; di luar itu prajurit berhenti mengepung).
 void cheat_agresif() {
     if (!config().aggressive_enemy) return;
     if (c8(0x8051B9BE) < 16) t8(0x8051B9BE, 16);
     t8(0x8051BE25, uint8_t(std::min(c8(0x8051BE25) + 6, 40)));
-    if (c8(0x8051BE2E) > 10) t8(0x8051BE2E, 10);
+    const uint8_t jeda = config().aggressive_enemy == 2 ? 1 : 10;
+    if (c8(0x8051BE2E) > jeda) t8(0x8051BE2E, jeda);
     if (MemoryInline::ReadFloat32Slow(0x8051B9C4) < 3.1415927f) MemoryInline::WriteFloat32Slow(0x8051B9C4, 3.1415927f);
+}
+// Prajurit musuh di dalam jarak kejar: selalu dapat giliran maju (+0x644 bit 1), berhenti di jarak menyerang (+0x624), dan
+// jeda 2-5 detik sesudah menyerang (+0x518) dihapus. Larangan menyerang bersamaan (8051BE2F, dinyalakan 800EA28C selama ada
+// satu prajurit yang sedang menyerang) dibuka. Syarat "sudah melihat pemain" (+0x77C bit 0) tetap milik game.
+void cheat_prajurit(uint32_t p) {
+    if (config().aggressive_enemy != 2 || (c8(p + 1288) & 1)) return;       // 1 dan 3 = pihak pemain
+    const uint32_t tabel = c32(p + 1568);
+    if (!tabel || !(c32(p + 472) & 4) || !(c32(p + 1916) & 1)) return;
+    if (!(MemoryInline::ReadFloat32Slow(p + 1548) < MemoryInline::ReadFloat32Slow(tabel + 20))) return;
+    t8(p + 1605, c8(p + 1605) | 2);
+    t32(p + 1572, c32(tabel + 16));
+    t8(p + 1304, 0); t8(p + 1305, 0);
+    t8(0x8051BE2F, 0);
+}
+// Jenderal musuh: sesudah satu rangkaian serangan selesai, naskahnya menunggu +8 frame (80138908). Dalam jarak 250 (jarak kejar
+// prajurit pedang) sisanya dijadikan 1 frame, cara yang sama dipakai game di 80137934.
+void cheat_jenderal(uint32_t p) {
+    if (config().aggressive_enemy != 2 || (c8(p + 1288) & 1) || !(c32(p + 1916) & 1)) return;
+    const uint32_t naskah = c32(p + 1800);
+    if (naskah && MemoryInline::ReadFloat32Slow(p + 1548) < 250.0f && (c8(naskah + 8) || c8(naskah + 9) > 1)) { t8(naskah + 8, 0); t8(naskah + 9, 1); }
 }
 // AI jenderal musuh (+0x508 = 0 atau 2) membaca tingkat kesulitan untuk peluang balasan, kecepatan serangan, jurus basara, dan
 // Hero Time. Selama fungsi AI itu berjalan, tingkat kesulitan dilaporkan Ultimate; hitungan nyawa dan damage tidak ikut.

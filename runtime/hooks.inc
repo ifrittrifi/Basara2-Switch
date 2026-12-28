@@ -104,7 +104,9 @@ ASLI(8010CDC8)
 extern "C" void __wrap_func_8010CDC8(CpuContext *c) { __real_func_8010CDC8(c); cheat_agresif(); }
 ASLI(80155370)
 extern "C" void __wrap_func_80155370(CpuContext *c) { __real_func_80155370(c); if (g_aiJenderal && (c->gpr[3] & 0xFF) < 2) c->gpr[3] = 2; }
+ASLI(8011AF34)
+extern "C" void __wrap_func_8011AF34(CpuContext *c) { const uint32_t p = c->gpr[4]; __real_func_8011AF34(c); cheat_prajurit(p); }
 ASLI(8024F05C)
-extern "C" void __wrap_func_8024F05C(CpuContext *c) { const AiJenderal ai(c->gpr[3]); __real_func_8024F05C(c); }
+extern "C" void __wrap_func_8024F05C(CpuContext *c) { const AiJenderal ai(c->gpr[3]); cheat_jenderal(c->gpr[3]); __real_func_8024F05C(c); }
 ASLI(8024E91C)
 extern "C" void __wrap_func_8024E91C(CpuContext *c) { const AiJenderal ai(c->gpr[3]); __real_func_8024E91C(c); }
