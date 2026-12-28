@@ -114,6 +114,8 @@ ASLI(80155370)
 extern "C" void __wrap_func_80155370(CpuContext *c) { __real_func_80155370(c); if (g_aiJenderal && (c->gpr[3] & 0xFF) < 2) c->gpr[3] = 2; }
 ASLI(8011AF34)
 extern "C" void __wrap_func_8011AF34(CpuContext *c) { const uint32_t p = c->gpr[4]; __real_func_8011AF34(c); cheat_prajurit(p); }
+ASLI(8005303C)
+extern "C" void __wrap_func_8005303C(CpuContext *c) { const JarakKamera jarak(c->gpr[3]); __real_func_8005303C(c); }
 ASLI(80130758)
 extern "C" void __wrap_func_80130758(CpuContext *c) { if (mengejar(c->gpr[3])) c->gpr[3] = 0; else __real_func_80130758(c); }
 ASLI(801762C4)

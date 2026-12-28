@@ -23,6 +23,7 @@ Diatur di `config.ini` bagian `[cheat]` (dibuat otomatis saat pertama dijalankan
 
 - `regen_health`, `regen_musou`, `regen_rage`: persen dari nilai maksimum yang diisi tiap 1 detik (`10` = 10%), `false` = mati. `regen_rage` = stok Hero Time.
 - `unlock_all_equipment`, `unlock_all_stage`, `unlock_all_costume`, `all_character_max`, `all_weapon_max`: `true` / `false`.
+- `camera_distance`: jarak kamera ke karakter saat bermain, 25 sampai 100 (aslinya 42), `false` = mati. Angka di luar itu otomatis memakai batas terdekat.
 - `aggressive_enemy`: nyawa dan damage musuh tidak berubah.
   - `false`: mati.
   - `aggressive`: prajurit musuh lebih banyak dan lebih sering menyerang, bos memakai AI tingkat Ultimate.

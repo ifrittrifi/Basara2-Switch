@@ -10,6 +10,10 @@ static const char kAgresif[] =
     "# aggressive_enemy: false = mati; aggressive = musuh dan bos lebih sering menyerang; extreme = begitu pemain masuk\n"
     "# jarak kejar musuh, musuh langsung maju menyerang tanpa menunggu giliran, jeda 1 detik. Nyawa dan damage musuh tidak berubah\n"
     "aggressive_enemy = false\n";
+constexpr int kKameraMin = 25, kKameraMaks = 100;
+static const char kKamera[] =
+    "# camera_distance: jarak kamera ke karakter, 25 - 100 (aslinya 42); di luar itu dipakai batas terdekat; false = mati\n"
+    "camera_distance = false\n";
 static const char kCheat[] =
     "\n[cheat]\n"
     "# regen: persen dari nilai maksimum yang diisi tiap 1 detik, misalnya 10 = 10%; false = mati\n"
@@ -52,7 +56,7 @@ static Config muat() {
     perbarui(path);
     if (FILE *f = fopen(path.c_str(), "r")) {
         char b[256], k[64], v[64];
-        bool ada = false, agresif = false, gold = false;
+        bool ada = false, agresif = false, gold = false, kamera = false;
         while (fgets(b, sizeof b, f)) {
             if (char *p = strchr(b, '#')) *p = 0;
             if (sscanf(b, " %63[a-z_] = %63s", k, v) != 2) continue;
@@ -63,6 +67,12 @@ static Config muat() {
             else if (!strcmp(k, "regen_rage")) c.regen_rage = persen(v);
             else if (!strcmp(k, "gold")) { c.gold = int(std::clamp(atof(v), 0.0, 9999999.0)); gold = true; }   // "false" = 0
             else if (!strcmp(k, "aggressive_enemy")) { c.aggressive_enemy = !strcmp(v, "extreme") ? 2 : ya(v) || !strcmp(v, "aggressive"); agresif = true; }   // true = nilai versi lama
+            else if (!strcmp(k, "camera_distance")) {
+                char *akhir;
+                const double n = strtod(v, &akhir);
+                c.camera_distance = akhir == v ? 0 : int(std::clamp(n, double(kKameraMin), double(kKameraMaks)));   // bukan angka = mati
+                kamera = true;
+            }
             else if (!strcmp(k, "unlock_all_equipment")) c.unlock_equipment = ya(v);
             else if (!strcmp(k, "unlock_all_stage")) c.unlock_stage = ya(v);
             else if (!strcmp(k, "unlock_all_costume")) c.unlock_costume = ya(v);
@@ -73,15 +83,17 @@ static Config muat() {
         if (!gold && (f = fopen(path.c_str(), "a"))) { fprintf(f, ada ? "\n%s" : "\n[cheat]\n%s", kGold); fclose(f); }
         if (!ada && (f = fopen(path.c_str(), "a"))) { fputs(kCheat, f); fclose(f); }   // config.ini versi lama
         if (!agresif && (f = fopen(path.c_str(), "a"))) { fprintf(f, "\n%s", kAgresif); fclose(f); }
+        if (!kamera && (f = fopen(path.c_str(), "a"))) { fprintf(f, "\n%s", kKamera); fclose(f); }
     } else if ((f = fopen(path.c_str(), "w"))) {
         fprintf(f, "[video]\n# 1 = asli Wii (paling ringan), 2 = 2x (bawaan), 3 = 3x, 0 = ikut layar (2 handheld, 3 dock)\nresolution = %d\n", c.resolusi);
         fputs(kCheat, f);
         fputs(kAgresif, f);
+        fputs(kKamera, f);
         fputs(kGold, f);
         fclose(f);
     }
-    host_log("[config] regen health=%g musou=%g rage=%g gold=%d musuh agresif=%d unlock equipment=%d stage=%d costume=%d max karakter=%d senjata=%d", c.regen_health,
-             c.regen_musou, c.regen_rage, c.gold, c.aggressive_enemy, c.unlock_equipment, c.unlock_stage, c.unlock_costume, c.character_max, c.weapon_max);
+    host_log("[config] regen health=%g musou=%g rage=%g gold=%d kamera=%d musuh agresif=%d unlock equipment=%d stage=%d costume=%d max karakter=%d senjata=%d", c.regen_health,
+             c.regen_musou, c.regen_rage, c.gold, c.camera_distance, c.aggressive_enemy, c.unlock_equipment, c.unlock_stage, c.unlock_costume, c.character_max, c.weapon_max);
     host_log("[config] resolution=%d profil=%d", c.resolusi, c.profil);
     return c;
 }

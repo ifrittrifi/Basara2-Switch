@@ -109,6 +109,23 @@ void cheat_data() {
     }
 }
 
+// ---- Jarak kamera ----
+// 8005303C menempatkan kamera permainan di belakang karakter: +0xC38 jarak (menuju +0x124, aslinya 42), +0x138 tinggi kamera, +0x130
+// tinggi titik yang disorot, lalu memeriksa dinding di antaranya. Selama fungsi itu berjalan jarak dan selisih tingginya dikali,
+// jadi sudut pandangnya tetap. Kamera adegan cerita tidak lewat sini.
+struct JarakKamera {
+    const uint32_t p;
+    uint32_t jarak = 0, tinggi = 0;
+    explicit JarakKamera(uint32_t kamera) : p(config().camera_distance ? kamera : 0) {
+        if (!p) return;
+        const float kali = config().camera_distance / 42.0f, sorot = MemoryInline::ReadFloat32Slow(p + 0x130);
+        jarak = c32(p + 0xC38); tinggi = c32(p + 0x138);
+        MemoryInline::WriteFloat32Slow(p + 0xC38, MemoryInline::ReadFloat32Slow(p + 0xC38) * kali);
+        MemoryInline::WriteFloat32Slow(p + 0x138, sorot + (MemoryInline::ReadFloat32Slow(p + 0x138) - sorot) * kali);
+    }
+    ~JarakKamera() { if (p) { t32(p + 0xC38, jarak); t32(p + 0x138, tinggi); } }
+};
+
 // ---- Musuh agresif ----
 uint32_t g_detak;                              // naik tiap frame permainan (8010CDC8)
 // 8010CDC8 menghitung tiap frame seberapa berani prajurit musuh menyerang (di game asli naik sendiri bila pemain lama bertahan):
