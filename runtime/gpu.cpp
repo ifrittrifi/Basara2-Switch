@@ -24,7 +24,7 @@
     X(vkCmdBindVertexBuffers) X(vkCmdBindIndexBuffer) X(vkCmdSetViewport) X(vkCmdSetScissor) X(vkCmdDraw) X(vkCmdDrawIndexed) \
     X(vkCmdBlitImage) X(vkCmdClearColorImage) X(vkCmdClearDepthStencilImage) X(vkCmdClearAttachments) X(vkCmdPushConstants) \
     X(vkCreatePipelineCache) X(vkGetPipelineCacheData) X(vkDestroyShaderModule) \
-    X(vkCreateQueryPool) X(vkCmdResetQueryPool) X(vkCmdWriteTimestamp) X(vkGetQueryPoolResults)
+    X(vkCreateQueryPool) X(vkCmdResetQueryPool) X(vkCmdWriteTimestamp) X(vkGetQueryPoolResults) X(vkCmdBeginQuery) X(vkCmdEndQuery)
 
 uint32_t g_gpuPuncak;
 namespace {
@@ -438,6 +438,59 @@ bool salin(VkCommandBuffer cmd, unsigned slot, Salinan &s, bool xfb, const GxPer
     return true;
 }
 
+// Rincian waktu GPU per jenis gambar untuk frame terberat; padat = menulis kedalaman (hanya bila config.ini: profil = 1).
+enum { K_PADAT, K_ALFA, K_ADITIF, K_LAIN, K_SALIN, K_N };
+struct Rinci {
+    static constexpr uint32_t MAKS = 96;
+    VkQueryPool tik, piksel;
+    struct Isi { uint32_t n; uint8_t jenis[MAKS]; uint32_t gambar[MAKS]; bool hitung[MAKS]; } isi[GPU_SLOTS];
+    bool terbuka;
+    struct { uint32_t us, kelas_us[K_N], gambar[K_N]; uint64_t piksel[K_N]; } berat;
+    void mulai(VkCommandBuffer cmd, unsigned s) {
+        if (!tik) return;
+        vkCmdResetQueryPool_(cmd, tik, s * MAKS, MAKS);
+        vkCmdResetQueryPool_(cmd, piksel, s * MAKS, MAKS);
+        isi[s].n = 0;
+        terbuka = false;
+    }
+    void tutup(VkCommandBuffer cmd, unsigned s) {
+        if (!tik || !terbuka) return;
+        const uint32_t i = s * MAKS + isi[s].n - 1;
+        if (isi[s].hitung[isi[s].n - 1]) vkCmdEndQuery_(cmd, piksel, i);
+        vkCmdWriteTimestamp_(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, tik, i);
+        terbuka = false;
+    }
+    void gambar(VkCommandBuffer cmd, unsigned s, int jenis, bool hitung = true) {
+        if (!tik) return;
+        Isi &x = isi[s];
+        if (!terbuka || x.jenis[x.n - 1] != jenis) {
+            if (x.n == MAKS) return;             // sisanya masuk ke hitungan total saja
+            tutup(cmd, s);
+            x.jenis[x.n] = uint8_t(jenis); x.gambar[x.n] = 0; x.hitung[x.n] = hitung;
+            if (hitung) vkCmdBeginQuery_(cmd, piksel, s * MAKS + x.n, 0);
+            x.n++;
+            terbuka = true;
+        }
+        x.gambar[x.n - 1]++;
+    }
+    void baca(unsigned s, uint64_t awal, uint32_t us) {       // slot ini sudah selesai dikerjakan GPU
+        if (!tik || us <= berat.us || !isi[s].n) return;
+        const Isi &x = isi[s];
+        uint64_t t[MAKS] = {}, p[MAKS] = {};
+        if (vkGetQueryPoolResults_(gd.device, tik, s * MAKS, x.n, sizeof t, t, 8, VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) return;
+        for (uint32_t i = 0; i < x.n; i++)
+            if (x.hitung[i]) vkGetQueryPoolResults_(gd.device, piksel, s * MAKS + i, 1, 8, &p[i], 8, VK_QUERY_RESULT_64_BIT);
+        berat = {};
+        berat.us = us;
+        for (uint32_t i = 0; i < x.n; i++) {
+            const int j = x.jenis[i];
+            if (t[i] > awal) { berat.kelas_us[j] += uint32_t(double(t[i] - awal) * ns_per_tik / 1000.0); awal = t[i]; }
+            berat.gambar[j] += x.gambar[i];
+            berat.piksel[j] += p[i];
+        }
+    }
+} rinci;
+
 bool draw(VkCommandBuffer cmd, unsigned slot, const GxFrame &f) {
     Slot &sl = slots[slot];
     if (!siapkan_kolam()) return false;
@@ -490,7 +543,7 @@ bool draw(VkCommandBuffer cmd, unsigned slot, const GxFrame &f) {
         terpasang = VK_NULL_HANDLE;
         lalu = nullptr;
     };
-    auto tutup = [&] { if (dalam_pass) vkCmdEndRenderPass_(cmd); dalam_pass = false; };
+    auto tutup = [&] { rinci.tutup(cmd, slot); if (dalam_pass) vkCmdEndRenderPass_(cmd); dalam_pass = false; };
     size_t akhir = f.perintah.size();
     while (akhir && f.perintah[akhir - 1].jenis == GX_HAPUS) akhir--;
     const bool ekor = akhir && f.perintah[akhir - 1].jenis == GX_TAMPIL;     // tampil, lalu paling banyak penghapusan
@@ -502,6 +555,7 @@ bool draw(VkCommandBuffer cmd, unsigned slot, const GxFrame &f) {
         const GxPerintah &p = *pp;
         if (p.jenis == GX_SALIN) {
             tutup();
+            rinci.gambar(cmd, slot, K_SALIN, false);
             if (!salin(cmd, slot, salinan[p.kunci], false, p, p.w * skala, p.h * skala)) return false;
             continue;
         }
@@ -512,6 +566,7 @@ bool draw(VkCommandBuffer cmd, unsigned slot, const GxFrame &f) {
             dari_efb = false;
             continue;
         }
+        if (!dalam_pass) rinci.tutup(cmd, slot);
         buka();
         if (p.jenis == GX_HAPUS) {
             VkClearAttachment a[2]{};
@@ -572,6 +627,10 @@ bool draw(VkCommandBuffer cmd, unsigned slot, const GxFrame &f) {
             const VkRect2D s = kotak(p.gunting[0], p.gunting[1], p.gunting[2], p.gunting[3]);
             vkCmdSetScissor_(cmd, 0, 1, &s);
         }
+        if (rinci.tik) {
+            const uint32_t c = f.pipa[p.pipa].campur;
+            rinci.gambar(cmd, slot, !(c & 1) || (f.pipa[p.pipa].dalam & 17) == 17 ? K_PADAT : c >> 7 & 1 ? K_LAIN : (c >> 4 & 7) == 5 ? ((c >> 1 & 7) == 4 ? K_ALFA : K_LAIN) : (c >> 4 & 7) == 1 ? K_ADITIF : K_LAIN);
+        }
         vkCmdDrawIndexed_(cmd, p.jumlah, 1, p.indeks, int32_t(p.vertex / f.pipa[p.pipa].stride), 0);
         lalu = &p;
     }
@@ -592,7 +651,19 @@ bool draw(VkCommandBuffer cmd, unsigned slot, const GxFrame &f) {
 }
 }  // namespace
 
-bool gpu_init(const GpuDevice &d, int n, const char *folder_shader) {
+void gpu_catat_berat() {
+    if (!rinci.berat.us) return;
+    static const char *nama[K_N] = {"padat", "alfa", "aditif", "lain", "salin"};
+    char b[320];
+    int k = snprintf(b, sizeof b, "[gpu-berat] %.1f ms:", rinci.berat.us / 1000.0);
+    const double lapis = double(GX_WIDTH * skala) * (GX_HEIGHT * skala);
+    for (int i = 0; i < K_N; i++)
+        if (rinci.berat.gambar[i]) k += snprintf(b + k, sizeof b - k, " %s=%.1fms/%.1flapis/%u", nama[i], rinci.berat.kelas_us[i] / 1000.0, double(rinci.berat.piksel[i]) / lapis, rinci.berat.gambar[i]);
+    host_log("%s", b);
+    rinci.berat = {};
+}
+
+bool gpu_init(const GpuDevice &d, int n, const char *folder_shader, bool rincian) {
     gd = d;
     skala = n < 1 ? 1 : n > 3 ? 3 : n;
     folder = folder_shader ? folder_shader : "";
@@ -666,6 +737,13 @@ bool gpu_init(const GpuDevice &d, int n, const char *folder_shader) {
     VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
     qi.queryType = VK_QUERY_TYPE_TIMESTAMP; qi.queryCount = 2 * GPU_SLOTS;
     if (ns_per_tik > 0 && vkCreateQueryPool_(d.device, &qi, nullptr, &waktu) != VK_SUCCESS) waktu = VK_NULL_HANDLE;
+    if (waktu && rincian) {
+        qi.queryCount = Rinci::MAKS * GPU_SLOTS;
+        VkQueryPool t = VK_NULL_HANDLE;
+        VkQueryPoolCreateInfo qo = qi;
+        qo.queryType = VK_QUERY_TYPE_OCCLUSION;
+        if (vkCreateQueryPool_(d.device, &qi, nullptr, &t) == VK_SUCCESS && vkCreateQueryPool_(d.device, &qo, nullptr, &rinci.piksel) == VK_SUCCESS) rinci.tik = t;
+    }
     host_log("[gpu] EFB %dx%d, cache pipeline %zu byte", W, H, lama.size());
     return ready = true;
 }
@@ -758,11 +836,13 @@ bool gpu_record(VkCommandBuffer cmd, unsigned slot, VkImage target, VkExtent2D e
                 const uint64_t us = uint64_t(double(t[1] - t[0]) * ns_per_tik / 1000.0);
                 g_perf[PERF_GPU] += us;
                 g_gpuPuncak = std::max(g_gpuPuncak, uint32_t(us));
+                rinci.baca(slot, t[0], uint32_t(us));
             }
         }
         waktu_ada[slot] = true;
         vkCmdResetQueryPool_(cmd, waktu, 2 * slot, 2);
         vkCmdWriteTimestamp_(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, waktu, 2 * slot);
+        rinci.mulai(cmd, slot);
     }
     struct Tutup { VkCommandBuffer c; unsigned s; ~Tutup() { if (waktu) vkCmdWriteTimestamp_(c, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, waktu, 2 * s + 1); } } akhir{cmd, slot};
     if (frame && !draw(cmd, slot, *frame)) return false;

@@ -294,6 +294,7 @@ int main(int argc, char **argv) {
         if (!profil && profilMulai >= 0 && host_us() - mulai > profilMulai * 1e6) { profil = true; profil_mulai(); }
         if (host_us() >= lapor) {
             host_log("[sim] frame=%u dilukis=%u suara_nyaring=%llu", frame, dilukis, (unsigned long long)g_audioNyaring);
+            gpu_catat_berat();
             guest_status();
             pthread_kill(g_fiberRunning ? g_fiberRunning : t, SIGUSR1);
             lapor += 10000000;

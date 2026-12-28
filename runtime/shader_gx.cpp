@@ -539,6 +539,23 @@ std::vector<uint32_t> shader_fragment(const GxPipe &p) {
         if (t == 4 || t == 5) x = r.kurang(r.k(1), x);
         rgb = r.tambah(rgb, r.kali(r.kurang(r.isi(TV(kabutw), 3), rgb), x));
     }
+    // Campuran tanpa tulisan kedalaman maupun alfa: piksel yang sumbangannya di bawah setengah tingkat warna tidak mengubah
+    // gambar, jadi dibuang sebelum GPU membaca dan menulis ulang EFB. Efek jurus menutupi layar berlapis-lapis dengan piksel begini.
+    const uint32_t sumber = p.campur >> 1 & 7, tujuan = p.campur >> 4 & 7;
+    if ((p.campur & 1) && !(p.campur & (1 << 7 | 1 << 9 | 1 << 10)) && !((p.dalam & 1) && (p.dalam >> 4 & 1)) &&
+        ((tujuan == 1 && (sumber == 1 || sumber == 4)) || (tujuan == 5 && sumber == 4))) {
+        V isi = alfa;
+        if (tujuan == 1) {
+            isi = r.maks(r.maks(r.ambil(rgb, {0}), r.ambil(rgb, {1})), r.ambil(rgb, {2}));
+            if (sumber == 4) isi = r.kali(isi, alfa);
+        }
+        const uint32_t mati = r.baru(), terus = r.baru(), tampak = r.banding(FOrdGreaterEqual, isi, r.k(0.49f / 255));
+        Rakit::op(r.kode, 247, {terus, 0});
+        Rakit::op(r.kode, 250, {tampak, terus, mati});
+        Rakit::op(r.kode, 248, {mati});
+        Rakit::op(r.kode, 252, {});
+        Rakit::op(r.kode, 248, {terus});
+    }
     const V simpan = f[117] ? r.isi(TV(lain) + 8, 1) : alfa;
     const uint32_t o = r.lokasi(Output, r.tf[4], 0);
     if (f[117] == 2) {             // campuran memakai alfa asli, yang disimpan alfa tetap: keluaran kedua (dual source)

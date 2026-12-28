@@ -11,7 +11,8 @@ struct GpuDevice {
     PFN_vkGetInstanceProcAddr gipa;
     PFN_vkGetDeviceProcAddr gdpa;
 };
-bool gpu_init(const GpuDevice &d, int skala, const char *folder_shader);
+bool gpu_init(const GpuDevice &d, int skala, const char *folder_shader, bool rincian = false);
+void gpu_catat_berat();              // rincian frame terberat sejak panggilan terakhir ke log
 // Rekam satu frame ke `cmd`; `frame` null = tampilkan ulang gambar terakhir.
 // `target` (layar) harus sudah bertata letak TRANSFER_DST_OPTIMAL. false = belum ada gambar.
 bool gpu_record(VkCommandBuffer cmd, unsigned slot, VkImage target, VkExtent2D ext, const GxFrame *frame);

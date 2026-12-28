@@ -49,7 +49,7 @@ bool layar_init(int skala) {
     L(vkBeginCommandBuffer) L(vkEndCommandBuffer) L(vkQueueSubmit) L(vkQueueWaitIdle) L(vkCmdPipelineBarrier) L(vkCmdCopyImageToBuffer)
     F(vkGetDeviceQueue) F(vkCreateCommandPool) F(vkAllocateCommandBuffers) F(vkCreateImage) F(vkGetImageMemoryRequirements) F(vkAllocateMemory)
     F(vkBindImageMemory) F(vkCreateBuffer) F(vkGetBufferMemoryRequirements) F(vkBindBufferMemory) F(vkMapMemory)
-    if (!gpu_init({inst, pd, dev, gipa, vkGetDeviceProcAddr}, skala, getenv("SIM_DIR") ? (std::string(getenv("SIM_DIR")) + "/shaders").c_str() : nullptr)) return false;
+    if (!gpu_init({inst, pd, dev, gipa, vkGetDeviceProcAddr}, skala, getenv("SIM_DIR") ? (std::string(getenv("SIM_DIR")) + "/shaders").c_str() : nullptr, getenv("SIM_RINCI"))) return false;
     VkImageCreateInfo im{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO}; im.imageType = VK_IMAGE_TYPE_2D; im.format = VK_FORMAT_R8G8B8A8_UNORM;
     im.extent = {ext.width, ext.height, 1}; im.mipLevels = 1; im.arrayLayers = 1; im.samples = VK_SAMPLE_COUNT_1_BIT;
     im.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;

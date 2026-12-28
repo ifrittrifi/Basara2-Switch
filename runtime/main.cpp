@@ -177,7 +177,7 @@ int main(int, char **) {
     int err = mesabo2_init(&cfg, &vk);
     host_log("mesabo2_init=%d gpu=%s", err, err ? "-" : vk.gpu_name);
 
-    const bool gpu = !err && gpu_init({vk.instance, vk.physical_device, vk.device, vk.gipa, vk.gdpa}, skala, BAS_DIR "/shaders");
+    const bool gpu = !err && gpu_init({vk.instance, vk.physical_device, vk.device, vk.gipa, vk.gdpa}, skala, BAS_DIR "/shaders", setelan.profil);
     host_log("renderer_gpu=%d format=%d", gpu, err ? 0 : (int)vk.format);
     GxFrame frame;
     uint64_t shown = 0;
@@ -234,16 +234,21 @@ int main(int, char **) {
         else {
             // CPU sudah menyiapkan daftar perintah; di sini hanya direkam, pikselnya dikerjakan GPU
             // Frame baru selalu langsung diambil: menahannya membuat game ikut menunggu dan berjalan setengah kecepatan.
-            static uint64_t diambil;
-            static unsigned irama[4];   // berapa frame yang tampil 1, 2, 3, atau 4+ penyegaran
+            static uint64_t diambil, jendela;
+            static unsigned irama[4], baru;   // berapa frame yang tampil 1, 2, 3, atau 4+ penyegaran layar (waktu nyata)
             const bool fresh = gx_take_frame(frame);
             if (fresh) {
-                const uint64_t lama = tick + 1 - diambil;
-                if (lama >= 1) irama[lama > 4 ? 3 : lama - 1]++;
-                diambil = tick + 1;
+                const uint64_t kini = host_us(), lama = (kini - diambil + 8333) / 16667;
+                if (diambil) irama[lama > 4 ? 3 : lama < 1 ? 0 : lama - 1]++;
+                diambil = kini;
+                baru++;
             }
             if (tick % 300 == 0 && tick <= 36000) {
-                host_log("[irama] 1x=%u 2x=%u 3x=%u 4x+=%u gpu puncak=%.1f ms", irama[0], irama[1], irama[2], irama[3], g_gpuPuncak / 1000.0);
+                const uint64_t kini = host_us();
+                host_log("[irama] fps=%.1f 1x=%u 2x=%u 3x=%u 4x+=%u gpu puncak=%.1f ms", jendela ? baru * 1e6 / double(kini - jendela) : 0.0, irama[0], irama[1], irama[2], irama[3], g_gpuPuncak / 1000.0);
+                gpu_catat_berat();
+                jendela = kini;
+                baru = 0;
                 g_gpuPuncak = 0;
                 irama[0] = irama[1] = irama[2] = irama[3] = 0;
             }
