@@ -90,6 +90,14 @@ static void pesan_game(const char *jenis, uint32_t fmt, uint32_t lr) {
     host_log("[game] %s lr=0x%08X: %s", jenis, lr, teks.c_str());
 }
 SKIP(8035CBEC, "OSReport", pesan_game("OSReport", c->gpr[3], c->lr))
+// Kamera 3D: semua proyeksi perspektif dibuat 802BF3F4 dengan rasio 4:3 (1,42857 x 0,93333), padahal layarnya 16:9 sehingga
+// model melebar 33%. Bidang pandang mendatar diperlebar menjadi 16:9; tinggi gambarnya tetap.
+ASLI(802BF3F4)
+extern "C" void __wrap_func_802BF3F4(CpuContext *c) {
+    const uint32_t m = c->gpr[3];
+    __real_func_802BF3F4(c);
+    MemoryInline::WriteFloat32Slow(m, MemoryInline::ReadFloat32Slow(m) * 0.75f);
+}
 // cheat (cheat.inc)
 #include "cheat.inc"
 ASLI(8021F384)
