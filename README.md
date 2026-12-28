@@ -21,7 +21,8 @@ Workflow (semua manual): `full-build`, `no-cache-build`, `translate`.
 
 Diatur di `config.ini` bagian `[cheat]` (dibuat otomatis saat pertama dijalankan).
 
-- `regen_health`, `regen_musou`, `regen_rage`: persen dari nilai maksimum yang diisi tiap 1 detik (`10` = 10%), `false` = mati. `regen_rage` = stok Hero Time.
+- `regen_health`, `regen_musou`, `regen_rage`: persen dari nilai maksimum yang diisi tiap `regen_cooldown` (`10` = 10%), `false` = mati. `regen_rage` = stok Hero Time.
+- `regen_cooldown`: jeda antar pengisian semua regen dalam detik, boleh pecahan (`0.5`); `false` = 0.1 detik.
 - `unlock_all_equipment`, `unlock_all_stage`, `unlock_all_costume`, `all_character_max`, `all_weapon_max`: `true` / `false`.
 - `camera_distance`: jarak kamera ke karakter saat bermain, 25 sampai 100 (aslinya 42), `false` = mati. Angka di luar itu otomatis memakai batas terdekat.
 - `aggressive_enemy`: nyawa dan damage musuh tidak berubah.

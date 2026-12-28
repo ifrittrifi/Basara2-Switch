@@ -1,6 +1,6 @@
 // Cheat dari config.ini. Disertakan dari hooks.inc.
 //
-// Regen: dijalankan setelah 8021F384, fungsi per frame karakter pemain (tidak jalan saat jeda); 60 frame = 1 detik.
+// Regen: dijalankan setelah 8021F384, fungsi per frame karakter pemain (tidak jalan saat jeda); 60 frame = 1 detik, diisi tiap regen_cooldown.
 //   karakter: +0x500 nyawa, +0x56C nyawa maks, +0x98C/+0x994 meter basara kini/maks, +0xA09/+0xA0A stok Hero Time kini/maks.
 //   Meter yang penuh diserahkan ke fungsi game (80247824, 8022FE48) agar efek dan aturannya tetap asli.
 // Unlock/max: ditulis ke data save di memori setelah save baru dibuat (8002F33C), save game pertama diimpor (80030310),
@@ -24,7 +24,7 @@ void cheat_regen(CpuContext *c, uint32_t p) {
     if (ke > 1 || (bendera & 0x000C0000)) return;                          // hanya pemain, bukan karakter komputer (8012C530)
     Regen &r = g_regen[ke];
     if (r.aktor != p) r = {p, 0, 0, 0, 0};
-    if (++r.frame < 60) return;
+    if (++r.frame < std::max(1, int(s.regen_cooldown * 60 + 0.5))) return;
     r.frame = 0;
     const int nyawa = int(c32(p + 1280));
     if (nyawa <= 0 || (bendera & 0x100) || (c32(p + 1948) & 0x20000000) || c8(p + 1261) == 47) return;   // mati (802303B0)
